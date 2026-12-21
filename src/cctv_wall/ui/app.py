@@ -7,9 +7,11 @@ from dataclasses import replace
 from threading import Timer
 from typing import Callable
 
-from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QMainWindow, QMessageBox, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QObject, QTimer, Qt
+from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QComboBox, QLineEdit,
+                               QMainWindow, QMessageBox, QPlainTextEdit, QSplitter, QTextEdit, QVBoxLayout,
+                               QWidget)
 
 from cctv_wall import layout
 from cctv_wall.ai_feed import ALIGN_FRAME
@@ -67,6 +69,10 @@ CAMERA_COMMANDS = {
 }
 
 
+# Widgets that use the arrow keys and Tab themselves; while one has focus the wall leaves them alone.
+KEYBOARD_INPUTS = (QAbstractItemView, QAbstractSpinBox, QComboBox, QLineEdit, QPlainTextEdit, QTextEdit)
+
+
 class MainWindow(QMainWindow):
     """Coordinates navigation, persistence, and player lifecycle without drawing video itself."""
 
@@ -112,6 +118,78 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+PgUp"), self, activated=lambda: self._step_site(-1))
         QShortcut(QKeySequence("Ctrl+PgDown"), self, activated=lambda: self._step_site(1))
         QShortcut(QKeySequence("F5"), self, activated=self._show_current_page)
+        # A filter rather than shortcuts: Tab is taken by focus traversal before any shortcut.
+        QApplication.instance().installEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if (event.type() == QEvent.Type.KeyPress and self.isActiveWindow()
+                and self._handle_wall_key(event)):
+            return True
+        return super().eventFilter(watched, event)
+
+    def _handle_wall_key(self, event: QKeyEvent) -> bool:
+        if isinstance(QApplication.focusWidget(), KEYBOARD_INPUTS):
+            return False
+        key = event.key()
+        modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if key == Qt.Key.Key_Backtab:
+            self._tab_site(-1)
+            return True
+        if modifiers != Qt.KeyboardModifier.NoModifier:
+            return False
+        if key == Qt.Key.Key_Tab:
+            self._tab_site(1)
+            return True
+        columns = self._wall.columns
+        steps = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1, Qt.Key.Key_Up: -columns, Qt.Key.Key_Down: columns}
+        if key in steps:
+            self._step_on_wall(steps[key])
+            return True
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._focused_camera is None:
+            selected = self._wall.selected_camera
+            if selected is not None:
+                self._toggle_camera_focus(selected)
+                return True
+        return False
+
+    def _step_on_wall(self, step: int) -> None:
+        """Arrows: move the enlarged camera, or the grid selection, within this page."""
+        cameras = self._wall.cameras
+        if not cameras:
+            return
+        if self._focused_camera is not None and self._focused_camera in cameras:
+            current = cameras.index(self._focused_camera)
+            target = layout.grid_step(current, len(cameras), step)
+            if target != current and self._wall.focus_camera(cameras[target]):
+                self._focused_camera = cameras[target]
+                self._watch_ai()
+                self._refresh_status()
+            return
+        selected = self._wall.selected_camera
+        if selected not in cameras:
+            self._wall.select_camera(cameras[0])   # the first press shows where the keyboard is
+            return
+        self._wall.select_camera(cameras[layout.grid_step(cameras.index(selected), len(cameras), step)])
+
+    def _tab_site(self, step: int) -> None:
+        """Tab: the next site. Enlarged, it stays enlarged on that site's first camera and names
+        the site over the wall; sites without cameras are skipped."""
+        if self._focused_camera is None:
+            self._step_site(step)
+            return
+        sites = self._workspace.sites
+        names = [site.name for site in sites]
+        start = names.index(self._active_site_name) if self._active_site_name in names else 0
+        for offset in range(1, len(sites)):
+            site = sites[(start + step * offset) % len(sites)]
+            if site.cameras:
+                break
+        else:
+            return
+        self._on_site_selected(site.name)
+        self._navigation.set_workspace(self._workspace)
+        self._toggle_camera_focus(self._cameras[0])
+        self._wall.show_caption(site.name)
 
     @property
     def _site(self) -> Site | None:
