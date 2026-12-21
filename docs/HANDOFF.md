@@ -46,7 +46,14 @@ uv run build cctv-wall         # 打包（一律 onefile）
   靜默重連後有 `QUIET_GRACE_TICKS`（3 次稽核＝15 秒）寬限，期間任何非播放狀態（含卡在 `OPENING`）都不提示、不重連，
   寬限用完仍沒畫面才回到原本的提示與退避。寬限的依據：現場 log 中 TC00008／TC00057 約每 35 秒 `ended`，重連後約 5 秒
   才 `playing`，正好落在下一次稽核邊緣；libvlc 在 `play()` 後先回報 `IDLE`（屬 DEAD_STATES）。
-  檢查：pytest 268 passed；尚待在現場週期中斷的攝影機實測。
+  **先接後斷**：TC00008／TC00057 是 `https://tcnvr8.taichung.gov.tw/…` 的 `multipart/x-mixed-replace` MJPEG，
+  nginx 每個請求 30.0 秒關閉（curl 實測），無法以參數避免；靜默重連仍會黑一下（舊 player 釋放到新 vout 出畫面之間）。
+  做法：`_Tile.learn_lifetime()` 以「play() 到最後一次看到 PLAYING」量壽命（只會少估），連續兩次相近即記住；
+  `_handoff_timer`（500 ms，只在有學到壽命的格子時跑）於到期前 `HANDOFF_LEAD_SECONDS` 在 `VideoTile` 同一格
+  （`QGridLayout`）下層建 standby surface 開新 player，`displayed_frames > 0` 時 `promote()` 換到上層並在背景釋放舊的；
+  15 秒沒畫面就放棄並忘掉壽命。嚴格同步、被省電暫停的格子不做。改網址（replace_camera）會忘掉壽命。
+  實機（開發機 VLC，2 台，150 秒）：第 2 次結束後學到 30 s，之後每輪於舊連線第 17～18 秒開新連線、約 2 秒後接手，無 `ended`。
+  檢查：pytest 270 passed、`--dry-run` 0。**未目測**換手瞬間是否完全無閃爍（只看 log）。
 - #19 地點清單右鍵不切換（分支 `fix/nav-right-click`）：未開始。
 - #20 鍵盤瀏覽影像牆（分支 `feature/keyboard-navigation`）：未開始。
 
