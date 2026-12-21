@@ -241,6 +241,10 @@ class _Tile:
     backoff_ticks: int = 1        # audits to wait before the next reconnect
     ticks_until_retry: int = 0    # audits left in the current wait
     reconnects: int = 0
+    # Some sources end the stream on a fixed period. A tile that had a picture reconnects at once
+    # without a notice; only when that quiet attempt fails too does the outage show.
+    had_picture: bool = False
+    quiet_reconnect: bool = False
     # The status overlay's previous sample, and the player it came from: a reconnect starts
     # the counters over, so a sample from the old player must not be compared with the new.
     last_stats: PlaybackStats | None = None
@@ -251,6 +255,20 @@ class _Tile:
         """Once the picture is back, the next outage reconnects at once."""
         self.backoff_ticks = 1
         self.ticks_until_retry = 0
+        self.quiet_reconnect = False
+
+    def mark_playing(self) -> None:
+        self.had_picture = True
+        self.quiet_reconnect = False
+
+    def take_quiet_reconnect(self) -> bool:
+        """On an outage: whether to reconnect at once without telling the operator."""
+        quiet = self.had_picture
+        self.had_picture = False
+        if quiet:
+            self.reset_backoff()
+        self.quiet_reconnect = quiet
+        return quiet
 
 
 def _release_detached(tiles: Sequence[_Tile]) -> None:
@@ -686,11 +704,16 @@ class WallView(QWidget):
             self._log_state_change(tile, state)
             if state == PlaybackState.PLAYING:
                 tile.reset_backoff()
+                tile.mark_playing()
                 tile.view.set_playing()
                 continue
             explanation = STATE_EXPLANATION_KEYS.get(state, "not_playing")
             if state not in DEAD_STATES:
                 self._show_opening(tile)
+                continue
+            if tile.take_quiet_reconnect():
+                logger().info("camera=%s stream ended after playing; reconnecting quietly", tile.log_label)
+                self._advance_reconnect(tile)
                 continue
             retried = self._advance_reconnect(tile)
             tile.view.show_notice(self._outage_message(tile, explanation, retried), "error")
@@ -708,6 +731,7 @@ class WallView(QWidget):
             state = tile.player.state()
             self._log_state_change(tile, state)
             if state == PlaybackState.PLAYING:
+                tile.mark_playing()
                 tile.view.set_playing()
                 playing += 1
             elif state == PlaybackState.OPENING:
@@ -721,6 +745,8 @@ class WallView(QWidget):
 
     def _show_opening(self, tile: _Tile) -> None:
         """Strict sync holds every picture for its shared delay, so say why the tile is still empty."""
+        if tile.quiet_reconnect:
+            return
         if self._factory.synchronized:
             tile.view.show_notice(self._translator.t("syncing"), "sync")
         else:
@@ -738,6 +764,7 @@ class WallView(QWidget):
             state = player.state()
             self._log_state_change(tile, state)
             if state == PlaybackState.PLAYING:
+                tile.mark_playing()
                 tile.view.set_playing()
             else:
                 self._show_opening(tile)
@@ -748,6 +775,7 @@ class WallView(QWidget):
                 except Exception as release_error:  # Preserve the useful connection error.
                     logger().warning("camera=%s failed-player release: %s", tile.log_label, release_error)
             reason = redact(str(error))
+            tile.quiet_reconnect = False
             logger().warning("camera=%s: %s", tile.log_label, reason)
             tile.view.show_notice(f"{tile.log_label}\n{reason}", "error")
 

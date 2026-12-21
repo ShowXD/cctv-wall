@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-11-17（發布 v0.7.0）
+> 最後更新：2026-12-21（#18 靜默重連）
 
 ---
 
@@ -36,6 +36,17 @@ uv run build cctv-wall         # 打包（一律 onefile）
 | `--check` | 開發環境回報 `strict sync : available` |
 
 **exe 比先前記錄的 186 MB 大了約 36 MB，這是刻意的**——見陷阱 3。
+
+---
+
+## 2026-12-21：#18～#20（各自分支，從 v0.7.0 的 main 建立）
+
+- **#18 靜默重連（分支 `fix/silent-reconnect`）**：`_Tile.had_picture` 記錄這次連線是否有過畫面；
+  稽核發現中斷時若有過，`take_quiet_reconnect()` 立刻重連且 `quiet_reconnect` 期間不顯示等待／錯誤提示，
+  失敗才回到原本的提示與退避。已知限制：靜默重連若一直卡在 `OPENING` 不會顯示提示（libvlc 通常會逾時轉 ERROR）。
+  檢查：pytest 267 passed；未在現場週期中斷的攝影機實測。
+- #19 地點清單右鍵不切換（分支 `fix/nav-right-click`）：未開始。
+- #20 鍵盤瀏覽影像牆（分支 `feature/keyboard-navigation`）：未開始。
 
 ---
 

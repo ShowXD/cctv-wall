@@ -122,6 +122,49 @@ class TestOutageNotice:
         assert "Reconnecting" in self._message(_tile(), retried=True)
 
 
+class TestQuietReconnect:
+    """有些來源固定週期結束串流：曾有畫面的格子立刻靜默重連，靜默重連也失敗才顯示提示。"""
+
+    def _wall(self) -> tuple[WallView, NullPlayerFactory]:
+        _ = QApplication.instance() or QApplication([])
+        factory = NullPlayerFactory()
+        wall = WallView(factory, 4, Translator("en"), on_focus=lambda _camera: None,
+                        on_health_change=lambda: None, on_stream_change=lambda _camera, _stream: None)
+        wall.show_page([Camera(url="rtsp://192.0.2.1/s")])
+        while wall._pending_starts:
+            wall._start_next()
+        return wall, factory
+
+    def test_a_stream_that_ends_after_playing_reconnects_without_a_notice(self):
+        wall, factory = self._wall()
+        tile = wall._tiles[0]
+        wall.audit_now()
+        tile.player.reported_state = PlaybackState.ENDED
+        wall.audit_now()
+        assert len(factory.players) == 2 and tile.reconnects == 1
+        assert tile.view._notice.isHidden()
+        wall.stop()
+
+    def test_the_notice_shows_once_the_quiet_attempt_fails_too(self):
+        wall, factory = self._wall()
+        tile = wall._tiles[0]
+        wall.audit_now()
+        factory._state = PlaybackState.ENDED
+        tile.player.reported_state = PlaybackState.ENDED
+        wall.audit_now()                          # quiet reconnect, but it ends again
+        assert tile.view._notice.isHidden()
+        wall.audit_now()
+        assert not tile.view._notice.isHidden()
+        wall.stop()
+
+    def test_a_tile_that_never_played_shows_the_notice_at_once(self):
+        tile = _tile()
+        assert tile.take_quiet_reconnect() is False
+        tile.mark_playing()
+        assert tile.take_quiet_reconnect() is True
+        assert tile.take_quiet_reconnect() is False
+
+
 class TestAiLine:
     def test_a_lit_line_is_not_restyled_by_each_new_result(self):
         # 每次 setStyleSheet 都會重新解析全站樣式表；AI 端每秒送好幾筆，低階電腦會吃不消。
