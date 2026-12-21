@@ -43,8 +43,10 @@ uv run build cctv-wall         # 打包（一律 onefile）
 
 - **#18 靜默重連（分支 `fix/silent-reconnect`）**：`_Tile.had_picture` 記錄這次連線是否有過畫面；
   稽核發現中斷時若有過，`take_quiet_reconnect()` 立刻重連且 `quiet_reconnect` 期間不顯示等待／錯誤提示，
-  失敗才回到原本的提示與退避。已知限制：靜默重連若一直卡在 `OPENING` 不會顯示提示（libvlc 通常會逾時轉 ERROR）。
-  檢查：pytest 267 passed；未在現場週期中斷的攝影機實測。
+  靜默重連後有 `QUIET_GRACE_TICKS`（3 次稽核＝15 秒）寬限，期間任何非播放狀態（含卡在 `OPENING`）都不提示、不重連，
+  寬限用完仍沒畫面才回到原本的提示與退避。寬限的依據：現場 log 中 TC00008／TC00057 約每 35 秒 `ended`，重連後約 5 秒
+  才 `playing`，正好落在下一次稽核邊緣；libvlc 在 `play()` 後先回報 `IDLE`（屬 DEAD_STATES）。
+  檢查：pytest 268 passed；尚待在現場週期中斷的攝影機實測。
 - #19 地點清單右鍵不切換（分支 `fix/nav-right-click`）：未開始。
 - #20 鍵盤瀏覽影像牆（分支 `feature/keyboard-navigation`）：未開始。
 

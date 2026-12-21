@@ -40,6 +40,9 @@ DEAD_STATES = frozenset({PlaybackState.ERROR, PlaybackState.ENDED, PlaybackState
 # Backoff counts audits, so it needs no timer of its own: 1, 2, 4, 6 audits of 5 s is a
 # 5, 10, 20, 30 s wait, capped so a broken source is not hammered.
 MAX_RECONNECT_BACKOFF_TICKS = 6
+# Audits a quiet reconnect may take to bring the picture back before the outage shows (15 s);
+# periodic sources were seen to need about 5 s, right on the first audit's edge.
+QUIET_GRACE_TICKS = 3
 
 
 def stats_text(translator: Translator, now: PlaybackStats, before: PlaybackStats | None,
@@ -245,6 +248,7 @@ class _Tile:
     # without a notice; only when that quiet attempt fails too does the outage show.
     had_picture: bool = False
     quiet_reconnect: bool = False
+    quiet_ticks_left: int = 0
     # The status overlay's previous sample, and the player it came from: a reconnect starts
     # the counters over, so a sample from the old player must not be compared with the new.
     last_stats: PlaybackStats | None = None
@@ -268,7 +272,18 @@ class _Tile:
         if quiet:
             self.reset_backoff()
         self.quiet_reconnect = quiet
+        self.quiet_ticks_left = QUIET_GRACE_TICKS
         return quiet
+
+    def in_quiet_grace(self) -> bool:
+        """Whether a quiet reconnect still has time to bring the picture back unannounced."""
+        if not self.quiet_reconnect:
+            return False
+        if self.quiet_ticks_left > 0:
+            self.quiet_ticks_left -= 1
+            return True
+        self.quiet_reconnect = False
+        return False
 
 
 def _release_detached(tiles: Sequence[_Tile]) -> None:
@@ -706,6 +721,8 @@ class WallView(QWidget):
                 tile.reset_backoff()
                 tile.mark_playing()
                 tile.view.set_playing()
+                continue
+            if tile.in_quiet_grace():
                 continue
             explanation = STATE_EXPLANATION_KEYS.get(state, "not_playing")
             if state not in DEAD_STATES:

@@ -15,7 +15,7 @@ from cctv_wall.i18n import Translator
 from cctv_wall.models import Camera
 from cctv_wall.player import NullPlayerFactory, PlaybackState, PlaybackStats
 from cctv_wall.ui.view_mode import ViewMode
-from cctv_wall.ui.wall import (DEAD_STATES, MAX_RECONNECT_BACKOFF_TICKS, WallView, _AiLine, _Tile,
+from cctv_wall.ui.wall import (DEAD_STATES, MAX_RECONNECT_BACKOFF_TICKS, QUIET_GRACE_TICKS, WallView, _AiLine, _Tile,
                                _due_for_retry, _release_detached, stats_text)
 
 
@@ -152,9 +152,26 @@ class TestQuietReconnect:
         factory._state = PlaybackState.ENDED
         tile.player.reported_state = PlaybackState.ENDED
         wall.audit_now()                          # quiet reconnect, but it ends again
-        assert tile.view._notice.isHidden()
+        for _ in range(QUIET_GRACE_TICKS):        # it still gets time to come back
+            wall.audit_now()
+            assert tile.view._notice.isHidden() and len(factory.players) == 2
         wall.audit_now()
         assert not tile.view._notice.isHidden()
+        wall.stop()
+
+    def test_a_slow_quiet_reconnect_that_plays_within_the_grace_stays_silent(self):
+        wall, factory = self._wall()
+        tile = wall._tiles[0]
+        wall.audit_now()
+        factory._state = PlaybackState.IDLE       # libvlc reports IDLE right after play()
+        tile.player.reported_state = PlaybackState.ENDED
+        wall.audit_now()
+        wall.audit_now()
+        tile.player.reported_state = PlaybackState.PLAYING
+        wall.audit_now()
+        tile.player.reported_state = PlaybackState.ENDED   # the next period ends: quiet again
+        wall.audit_now()
+        assert tile.view._notice.isHidden() and len(factory.players) == 3
         wall.stop()
 
     def test_a_tile_that_never_played_shows_the_notice_at_once(self):
