@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-11-17（發布 v0.7.0）
+> 最後更新：2026-12-21（#19 地點清單右鍵不切換）
 
 ---
 
@@ -36,6 +36,16 @@ uv run build cctv-wall         # 打包（一律 onefile）
 | `--check` | 開發環境回報 `strict sync : available` |
 
 **exe 比先前記錄的 186 MB 大了約 36 MB，這是刻意的**——見陷阱 3。
+
+---
+
+## 2026-12-21：#19 地點清單右鍵不切換地點、不連線（分支 `fix/nav-right-click`）
+
+- 原因有兩處：Qt 右鍵按下會把該列設為目前項目（觸發 `currentItemChanged` → 切換並連線），
+  `_show_context_menu` 也會再 `setCurrentItem`。現在 `_SiteTree.mousePressEvent` 吃掉右鍵，選單不再設定目前項目；
+  選單動作本來就只用按右鍵那一列的地點名稱／索引，不受影響。
+- 檢查：pytest 265 passed（新增的右鍵測試在修正前會失敗）。
+- #18（`fix/silent-reconnect`）、#20（`feature/keyboard-navigation`）在各自分支。
 
 ---
 
