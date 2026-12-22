@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-12-21（#18 靜默重連）
+> 最後更新：2026-12-22（#18 靜默重連、#19 地點清單右鍵不切換）
 
 ---
 
@@ -39,9 +39,9 @@ uv run build cctv-wall         # 打包（一律 onefile）
 
 ---
 
-## 2026-12-21：#18～#20（各自分支，從 v0.7.0 的 main 建立）
+## 2026-12-22：#18 靜默重連（分支 `fix/silent-reconnect`，PR 合併 main）
 
-- **#18 靜默重連（分支 `fix/silent-reconnect`）**：`_Tile.had_picture` 記錄這次連線是否有過畫面；
+- `_Tile.had_picture` 記錄這次連線是否有過畫面；
   稽核發現中斷時若有過，`take_quiet_reconnect()` 立刻重連且 `quiet_reconnect` 期間不顯示等待／錯誤提示，
   靜默重連後有 `QUIET_GRACE_TICKS`（3 次稽核＝15 秒）寬限，期間任何非播放狀態（含卡在 `OPENING`）都不提示、不重連，
   寬限用完仍沒畫面才回到原本的提示與退避。寬限的依據：現場 log 中 TC00008／TC00057 約每 35 秒 `ended`，重連後約 5 秒
@@ -51,8 +51,16 @@ uv run build cctv-wall         # 打包（一律 onefile）
   無法以參數避免。曾做過「學習連線壽命、到期前在同一格下層先開新連線、出畫面後換手」：截圖量測換手本身不黑，
   但學習期與換頁後仍會黑，使用者實看仍覺得閃，且複雜度不成比例，已整段移除。不要再以同樣方式重做。
   檢查：pytest 268 passed、`--dry-run` 0；實機 log（16 台）中斷後約 5 秒恢復 playing，未目測紅色提示。
-- #19 地點清單右鍵不切換（分支 `fix/nav-right-click`）：未開始。
-- #20 鍵盤瀏覽影像牆（分支 `feature/keyboard-navigation`）：未開始。
+- #20（`feature/keyboard-navigation`）在各自分支。
+
+---
+
+## 2026-12-21：#19 地點清單右鍵不切換地點、不連線（分支 `fix/nav-right-click`）
+
+- 原因有兩處：Qt 右鍵按下會把該列設為目前項目（觸發 `currentItemChanged` → 切換並連線），
+  `_show_context_menu` 也會再 `setCurrentItem`。現在 `_SiteTree.mousePressEvent` 吃掉右鍵，選單不再設定目前項目；
+  選單動作本來就只用按右鍵那一列的地點名稱／索引，不受影響。
+- 檢查：pytest 265 passed（新增的右鍵測試在修正前會失敗）。
 
 ---
 

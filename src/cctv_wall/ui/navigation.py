@@ -69,6 +69,11 @@ class _SiteTree(FlatTree):
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
 
     def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.RightButton:
+            # Qt makes the pressed row current, which switches the wall and connects it; the
+            # menu acts on the row under the cursor, so a right-click must not change anything.
+            event.accept()
+            return
         item = self.itemAt(event.position().toPoint())
         modifiers = event.modifiers()
         if item is not None and event.button() == Qt.MouseButton.LeftButton:
@@ -356,8 +361,6 @@ class SiteNavigation(QFrame):
             return
         selected = self._selected_cameras()
         together = len(selected) > 1 and item.isSelected()
-        if not together:
-            self._sites.setCurrentItem(item)
         site_name, camera_index = _reference(item)
         # Parented to the top-level window: libvlc makes this panel a native child, and a
         # popup with a native child as its transient parent triggers a Qt warning.
