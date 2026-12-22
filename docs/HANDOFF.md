@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-12-22（#36 已合併 main；發布 v0.8.0 在 `release/v0.8.0`，issue #38）
+> 最後更新：2026-12-22（v0.8.0 已發布；main 無進行中的分支）
 
 ---
 
@@ -39,12 +39,13 @@ uv run build cctv-wall         # 打包（一律 onefile）
 
 ---
 
-## 2026-12-22：發布 v0.8.0（issue #38，分支 `release/v0.8.0`）
+## 2026-12-22：發布 v0.8.0（issue #38，PR #39，已完成）
 
 - `pyproject.toml` 版本 0.7.0 → 0.8.0（`uv lock` 只更新專案版本與 exclude-newer 時間戳，相依未變），BUILD.md 範例同步。
   0.7.0 之後的內容：#18 靜默重連、#19 右鍵不連線、#20 鍵盤瀏覽、#24～#29 介面改善與圖示、#36 地名字幕。
 - 本機打包：`dist/releases/CCTVWall-0.8.0-20261222-140540/CCTVWall.exe`，234,494,533 bytes；exe `--dry-run` 結束碼 0。
-- 以 PR 合併 main 後，在合併 commit 打帶註解 tag `v0.8.0` → Release EXE workflow 打包並建立正式 Release。
+- PR #39 合併 main（合併 commit `30947ad`），在其上打帶註解 tag `v0.8.0` 並推送 → Release EXE workflow 已建立 v0.8.0
+  正式 Release 並附 `CCTVWall.exe`（使用者確認）。#38 已關閉，`release/v0.8.0` 本機與遠端皆已刪除。
 - 檢查：pytest 295 passed、`--dry-run` 0。
 
 ---
