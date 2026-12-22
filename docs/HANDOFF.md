@@ -51,7 +51,13 @@ uv run build cctv-wall         # 打包（一律 onefile）
 - 字型：`src/cctv_wall/fonts/NotoSansTC-VF.ttf`（可變字型，11,942,912 bytes，weight 900 實測可正確渲染）＋
   `OFL.txt`（SIL OFL 1.1）。載入失敗時記 warning 並改用 Microsoft JhengHei。`cctv_wall.spec` 把整個 fonts/
   放進 bundle 的 `cctv_wall/fonts`；測試建置的 exe 為 234,492,012 bytes，已以 `CArchiveReader` 確認兩個檔案在包內。
-- 檢查：pytest 294 passed、`--dry-run` 0；實機（VLC 兩地點）截圖：約 0.12 秒已整段出現、1.6 秒仍在、3.1 秒消失。
+- 陰影（使用者後續要求與影像區隔）：文字以 1/blur 比例畫成黑色（alpha 150）小圖，再平滑放大回原尺寸並偏移 blur/2，
+  放大即模糊；blur 為字級 5%、至少 2 px。每次 flash 算一次，不在 paintEvent 裡重算。
+- 攝影機小字幕：同一個 `_Caption` 類別，寬 60%、高 8%、距頂 5%，由 `WallView.show_camera_caption` 顯示。
+  `MainWindow._toggle_camera_focus(camera, announce=True)` 放大時顯示；放大中方向鍵換台也顯示；
+  `_tab_site` 與跨地點的 `_on_camera_selected` 傳 `announce=False`（換地點只顯示大字）。大字出現時先藏起小字。
+- 檢查：pytest 295 passed、`--dry-run` 0；實機（VLC 兩地點）截圖：大字約 0.12 秒已整段出現、1.6 秒仍在、3.1 秒消失；
+  陰影可見；放大 0.6 秒後上方中央出現攝影機名稱。
 
 ---
 
