@@ -85,6 +85,12 @@ class TestSitePicking:
         QTest.qWaitForWindowActive(navigation)
         return navigation, navigation._sites, picks
 
+    def test_hovering_shows_the_whole_site_and_camera_name(self):
+        # 側欄窄時名稱會被截成「…」，滑鼠移上去要看得到完整名稱。
+        _navigation, tree, _picks = self._navigation()
+        assert tree.topLevelItem(0).toolTip(0) == "A\n3 cameras configured"
+        assert tree.topLevelItem(0).child(0).toolTip(0) == "rtsp://10.0.0.1/s"
+
     def test_alt_arrows_move_the_selected_cameras_together(self):
         navigation, tree, _picks = self._navigation()
         self._click(tree, tree.topLevelItem(0).child(0), Qt.KeyboardModifier.ControlModifier)

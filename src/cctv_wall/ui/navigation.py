@@ -206,8 +206,9 @@ class SiteNavigation(QFrame):
             item = QTreeWidgetItem([site.name])
             item.setData(0, Qt.ItemDataRole.UserRole, (site.name, None))
             count = len(site.cameras)
-            item.setToolTip(0, self._translator.t("camera" if count == 1 else "cameras",
-                                                  count=count))
+            # The narrow list elides long names, so hovering shows the whole one.
+            item.setToolTip(0, site.name + "\n" + self._translator.t(
+                "camera" if count == 1 else "cameras", count=count))
             self._sites.addTopLevelItem(item)
             for index, camera in enumerate(site.cameras):
                 child = QTreeWidgetItem([camera.label])

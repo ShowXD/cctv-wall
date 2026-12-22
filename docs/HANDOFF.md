@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-12-22（#18 靜默重連、#19 地點清單右鍵不切換、#20 鍵盤瀏覽影像牆）
+> 最後更新：2026-12-22（#25 地點清單提示完整名稱）
 
 ---
 
@@ -36,6 +36,13 @@ uv run build cctv-wall         # 打包（一律 onefile）
 | `--check` | 開發環境回報 `strict sync : available` |
 
 **exe 比先前記錄的 186 MB 大了約 36 MB，這是刻意的**——見陷阱 3。
+
+---
+
+## 2026-12-22：#25 地點清單滑鼠提示完整名稱（分支 `fix/site-tooltip`）
+
+- 地點列的提示原本只有「已設定 N 支攝影機」，改為「地點名稱＋換行＋台數」；攝影機列本來就提示 `camera.label`。
+- 檢查：pytest 新增 1 項（test_widgets 14 passed）；實機送 `QHelpEvent` 確認兩種列的 `QToolTip` 都顯示完整名稱。
 
 ---
 
