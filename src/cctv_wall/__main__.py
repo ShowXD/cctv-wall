@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QLoggingCategory, Qt
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from cctv_wall.event_log import configure as configure_log, logger
@@ -22,6 +22,8 @@ from cctv_wall.ui.startup import StartupProgress
 from cctv_wall.ui.theme import application_palette, application_style, apply_theme
 from cctv_wall.vlc_runtime import configure as configure_vlc
 
+# Next to this module in the source tree and, via the spec's datas, inside a frozen build.
+APP_ICON = Path(__file__).with_name("icon.ico")
 VLC_HINT = ("Install the VLC desktop app matching your Python's bitness (64-bit Python "
             "needs 64-bit VLC), then run `uv sync`.")
 
@@ -139,7 +141,12 @@ def main(argv: list[str] | None = None) -> int:
         except (ImportError, OSError) as e:
             return _fail(f"libvlc is unavailable: {e}\n{VLC_HINT}", 2)
 
+    if sys.platform == "win32":
+        # Without its own ID a `uv run` window is grouped under python.exe and shows its icon.
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("CCTVWall")
     application = QApplication(sys.argv)
+    application.setWindowIcon(QIcon(str(APP_ICON)))
     # A theme change asks DWM to recolour every native window, and it refuses the child ones
     # libvlc needs (one "Unable to set ... window border" per tile). The top-level title bar
     # does change, so the warning is noise.
