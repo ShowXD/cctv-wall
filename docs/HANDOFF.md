@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-12-22（#18 靜默重連、#19 地點清單右鍵不切換、#20 鍵盤瀏覽影像牆）
+> 最後更新：2026-12-22（#24 開啟時的視窗大小；#25～#29 已開 issue 與分支，未開始）
 
 ---
 
@@ -36,6 +36,19 @@ uv run build cctv-wall         # 打包（一律 onefile）
 | `--check` | 開發環境回報 `strict sync : available` |
 
 **exe 比先前記錄的 186 MB 大了約 36 MB，這是刻意的**——見陷阱 3。
+
+---
+
+## 2026-12-22：#24～#29（各自分支，從 `main` 7e07e5e 建立）
+
+- **#24 開啟時的視窗大小（分支 `fix/window-size`）**：移除開啟時把每格調成 16:9 的 `_fit_to_video`／
+  `layout.fit_window_to_video`／`WallView.video_surface_size`。3×2 的格子會因此拉成約 2.5:1，且關閉時存下，
+  每次開都扁。改為 `layout.window_geometry()`：紀錄比 `MAX_WINDOW_ASPECT`（2.0）扁、大於螢幕可用範圍，
+  或中心點不在任何螢幕上（`QGuiApplication.screenAt`）時，以可用範圍的 80% 置中開啟。
+  檢查：pytest 282 passed；實機建 `MainWindow`（1920×1032）：1586×632 → 1536×826 置中，1280×800 照舊，
+  位置在 -9000 → 置中。
+- #25 地點提示（`fix/site-tooltip`）、#26 縣市分組＋搜尋（`feature/site-grouping`）、#27 F5／Ctrl+R
+  （`feature/refresh-shortcut`）、#28 圖示（`feature/app-icon`）、#29 窄視窗頂部列（`fix/narrow-toolbar`）：未開始。
 
 ---
 
