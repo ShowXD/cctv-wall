@@ -5,15 +5,42 @@ from collections.abc import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QMenu,
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QPushButton, QTreeWidgetItem, QVBoxLayout)
 
 from cctv_wall.i18n import Translator
 from cctv_wall.models import Camera, Workspace
-from cctv_wall.ui.flat_tree import FlatTree, fold_button
+from cctv_wall.ui.flat_tree import FOLDABLE_ROLE, FlatTree, fold_button
 
-# (site name, camera index) — the camera index is None on a site row.
+# (site name, camera index) — the camera index is None on a site row. A group row has none.
 ItemReference = tuple[str, "int | None"]
+GROUP_SEPARATORS = ("－", "-")
+
+
+def site_group(name: str) -> tuple[str, str] | None:
+    """("台中市", "中區") for "台中市－中區": the part before the first separator names the group."""
+    for separator in GROUP_SEPARATORS:
+        prefix, found, rest = name.partition(separator)
+        if found and prefix.strip() and rest.strip():
+            return prefix.strip(), rest.strip()
+    return None
+
+
+def grouped_sites(names: list[str] | tuple[str, ...]) -> list[tuple[str | None, list[str]]]:
+    """Sites folded under their group, in the order each group first appears. A prefix only one
+    site has stays a plain site: a group of one is just an extra click."""
+    prefixes = [group[0] if (group := site_group(name)) else None for name in names]
+    entries: list[tuple[str | None, list[str]]] = []
+    seen: dict[str, list[str]] = {}
+    for name, prefix in zip(names, prefixes):
+        if prefix is None or prefixes.count(prefix) < 2:
+            entries.append((None, [name]))
+        elif prefix in seen:
+            seen[prefix].append(name)
+        else:
+            seen[prefix] = [name]
+            entries.append((prefix, seen[prefix]))
+    return entries
 
 
 # Every site in its new place, each with its cameras listed by their present index. Only the
@@ -34,15 +61,29 @@ def apply_order(workspace: Workspace, order: Order) -> Workspace | None:
     return workspace.with_sites(sites) if len(sites) == len(workspace.sites) else None
 
 
-def _reference(item: QTreeWidgetItem) -> ItemReference:
+def _reference(item: QTreeWidgetItem) -> ItemReference | None:
     return item.data(0, Qt.ItemDataRole.UserRole)
 
 
-def _camera_rows(item: QTreeWidgetItem) -> list[QTreeWidgetItem]:
-    """The camera itself, or every camera of a site row."""
-    if item.parent() is not None:
-        return [item]
+def _is_site(item: QTreeWidgetItem) -> bool:
+    reference = _reference(item)
+    return reference is not None and reference[1] is None
+
+
+def _is_camera(item: QTreeWidgetItem) -> bool:
+    reference = _reference(item)
+    return reference is not None and reference[1] is not None
+
+
+def _children(item: QTreeWidgetItem) -> list[QTreeWidgetItem]:
     return [item.child(index) for index in range(item.childCount())]
+
+
+def _camera_rows(item: QTreeWidgetItem) -> list[QTreeWidgetItem]:
+    """The camera itself, or every camera of a site or group row."""
+    if _is_camera(item):
+        return [item]
+    return [camera for child in _children(item) for camera in _camera_rows(child)]
 
 
 class _SiteTree(FlatTree):
@@ -151,6 +192,9 @@ class SiteNavigation(QFrame):
         self._on_camera_selected = on_camera_selected
         self._on_reorder = on_reorder
         self._workspace = Workspace()
+        self._shown_site: str | None = None   # the site whose group was last opened for it
+        # The folding to restore when the search box is cleared; None while not searching.
+        self._fold_before_search: tuple[frozenset[str], frozenset[str]] | None = None
         self._build_ui(on_settings_requested)
 
     def _build_ui(self, on_settings_requested: Callable[[], None]) -> None:
@@ -174,6 +218,12 @@ class SiteNavigation(QFrame):
         self._count.setAlignment(Qt.AlignmentFlag.AlignCenter)
         section.addWidget(self._count)
         layout.addLayout(section)
+        self._search = QLineEdit()
+        self._search.setObjectName("siteSearch")
+        self._search.setPlaceholderText(self._translator.t("search_sites"))
+        self._search.setClearButtonEnabled(True)
+        self._search.textChanged.connect(self._apply_filter)
+        layout.addWidget(self._search)
         self._sites.setObjectName("siteList")
         self._sites.currentItemChanged.connect(self._item_changed)
         self._sites.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -199,32 +249,105 @@ class SiteNavigation(QFrame):
     def set_workspace(self, workspace: Workspace) -> None:
         self._workspace = workspace
         current = workspace.active_site.name if workspace.active_site else ""
-        collapsed = self._sites.collapsed_top_level_texts()
+        open_groups, closed_sites = self._fold_before_search or self._folding()
         self._sites.blockSignals(True)
         self._sites.clear()
-        for site in workspace.sites:
-            item = QTreeWidgetItem([site.name])
-            item.setData(0, Qt.ItemDataRole.UserRole, (site.name, None))
-            count = len(site.cameras)
-            item.setToolTip(0, self._translator.t("camera" if count == 1 else "cameras",
-                                                  count=count))
-            self._sites.addTopLevelItem(item)
-            for index, camera in enumerate(site.cameras):
-                child = QTreeWidgetItem([camera.label])
-                child.setData(0, Qt.ItemDataRole.UserRole, (site.name, index))
-                child.setToolTip(0, camera.label)
-                item.addChild(child)
-            item.setExpanded(site.name not in collapsed)
-            if site.name == current:
-                self._sites.setCurrentItem(item)
+        for group, names in grouped_sites(workspace.site_names):
+            parent = None
+            if group is not None:
+                # Groups start folded, except the one holding the site just put on screen.
+                parent = QTreeWidgetItem([group])
+                parent.setToolTip(0, f"{group}\n{self._translator.t('group_tip', count=len(names))}")
+                self._sites.addTopLevelItem(parent)
+                parent.setExpanded(group in open_groups or (current in names and current != self._shown_site))
+            for name in names:
+                item = self._site_item(workspace.site(name), group is not None)
+                if parent is None:
+                    self._sites.addTopLevelItem(item)
+                else:
+                    parent.addChild(item)
+                item.setExpanded(name not in closed_sites)
+                if name == current:
+                    self._sites.setCurrentItem(item)
+        self._shown_site = current
         self._sites.blockSignals(False)
+        if self._fold_before_search is not None:
+            self._apply_filter()
         self._count.setText(str(len(workspace.sites)))
         self._ai_button.setEnabled(bool(workspace.sites))
 
+    def _site_item(self, site, grouped: bool) -> QTreeWidgetItem:
+        # Inside its group a site shows only its own part: "中區" under "台中市".
+        item = QTreeWidgetItem([site_group(site.name)[1] if grouped else site.name])
+        item.setData(0, Qt.ItemDataRole.UserRole, (site.name, None))
+        item.setData(0, FOLDABLE_ROLE, True)
+        count = len(site.cameras)
+        # The narrow list elides long names, so hovering shows the whole one.
+        item.setToolTip(0, site.name + "\n" + self._translator.t(
+            "camera" if count == 1 else "cameras", count=count))
+        for index, camera in enumerate(site.cameras):
+            child = QTreeWidgetItem([camera.label])
+            child.setData(0, Qt.ItemDataRole.UserRole, (site.name, index))
+            child.setToolTip(0, camera.label)
+            item.addChild(child)
+        return item
+
+    def _rows(self) -> list[QTreeWidgetItem]:
+        """Every row, groups, sites and cameras, in list order."""
+        def walk(item: QTreeWidgetItem) -> list[QTreeWidgetItem]:
+            return [item, *(row for child in _children(item) for row in walk(child))]
+        return [row for index in range(self._sites.topLevelItemCount())
+                for row in walk(self._sites.topLevelItem(index))]
+
+    def _site_rows(self) -> list[QTreeWidgetItem]:
+        return [row for row in self._rows() if _is_site(row)]
+
+    def _folding(self) -> tuple[frozenset[str], frozenset[str]]:
+        """(open groups, closed sites): a rebuild keeps them, and new rows open as before."""
+        rows = self._rows()
+        return (frozenset(row.text(0) for row in rows if _reference(row) is None and row.isExpanded()),
+                frozenset(_reference(row)[0] for row in rows if _is_site(row) and not row.isExpanded()))
+
+    def _apply_filter(self) -> None:
+        """Show only rows whose name holds the search text, with what leads to them and, for
+        a matching site or group, everything under it."""
+        text = self._search.text().strip().casefold()
+        if text and self._fold_before_search is None:
+            self._fold_before_search = self._folding()
+        # Folding moves the current row off a hidden camera, which would read as picking a site.
+        blocked = self._sites.blockSignals(True)
+        if not text:
+            folding, self._fold_before_search = self._fold_before_search, None
+            for row in self._rows():
+                row.setHidden(False)
+            if folding is not None:
+                open_groups, closed_sites = folding
+                for row in self._rows():
+                    if _reference(row) is None:
+                        row.setExpanded(row.text(0) in open_groups)
+                    elif _is_site(row):
+                        row.setExpanded(_reference(row)[0] not in closed_sites)
+            self._sites.blockSignals(blocked)
+            return
+
+        def show(row: QTreeWidgetItem, inside_match: bool) -> bool:
+            reference = _reference(row)
+            name = reference[0] if reference is not None and reference[1] is None else row.text(0)
+            matched = text in name.casefold()
+            below = [show(child, inside_match or matched) for child in _children(row)]
+            if any(below):
+                row.setExpanded(True)
+            visible = matched or inside_match or any(below)
+            row.setHidden(not visible)
+            return visible
+        for index in range(self._sites.topLevelItemCount()):
+            show(self._sites.topLevelItem(index), False)
+        self._sites.blockSignals(blocked)
+
     def _item_changed(self, current: QTreeWidgetItem | None,
                       _previous: QTreeWidgetItem | None) -> None:
-        if current is None:
-            return
+        if current is None or _reference(current) is None:
+            return   # a group row only folds
         site_name, camera_index = _reference(current)
         if camera_index is None:
             self._on_site_selected(site_name)
@@ -239,8 +362,8 @@ class SiteNavigation(QFrame):
         cameras = _camera_rows(item)
         adding = not all(row.isSelected() for row in cameras)
         for row in self._sites.selectedItems():
-            if row.parent() is None:
-                row.setSelected(False)   # a site row is a place, not a camera to watch
+            if not _is_camera(row):
+                row.setSelected(False)   # a site or group row is a place, not a camera to watch
         for row in cameras:
             row.setSelected(adding)
 
@@ -248,19 +371,21 @@ class SiteNavigation(QFrame):
         """Shift+click: every camera from the anchor row to this one, in list order. A site row
         brings all its cameras when it is an end of the range or collapsed (its cameras out of
         sight); an expanded one in between adds only its camera rows that lie in the range."""
-        rows = [row for index in range(self._sites.topLevelItemCount())
-                for site in (self._sites.topLevelItem(index),)
-                for row in (site, *(site.child(child) for child in range(site.childCount())))]
+        rows = [row for row in self._rows() if not row.isHidden()]
+        if anchor not in rows:
+            anchor = item   # the anchor was filtered out of sight
         first, last = sorted((rows.index(anchor), rows.index(item)))
         self._sites.clearSelection()
         for row in rows[first:last + 1]:
             whole_site = row in (anchor, item) or not row.isExpanded()
-            for camera in _camera_rows(row) if row.parent() is not None or whole_site else ():
-                camera.setSelected(True)
+            for camera in _camera_rows(row) if _is_camera(row) or whole_site else ():
+                if not camera.isHidden():
+                    camera.setSelected(True)
 
     def _selected_cameras(self) -> tuple[ItemReference, ...]:
-        picked = sorted((i for i in self._sites.selectedItems() if i.parent() is not None),
-                        key=lambda i: (self._sites.indexOfTopLevelItem(i.parent()), _reference(i)[1]))
+        names = self._workspace.site_names
+        picked = sorted((i for i in self._sites.selectedItems() if _is_camera(i)),
+                        key=lambda i: (names.index(_reference(i)[0]), _reference(i)[1]))
         return tuple(_reference(i) for i in picked)
 
     def _targets(self) -> tuple[tuple[str, ...], tuple[ItemReference, ...]]:
@@ -268,7 +393,7 @@ class SiteNavigation(QFrame):
         current row. Ctrl on a site row selects its cameras, so sites go one at a time."""
         cameras = self._selected_cameras()
         current = self._sites.currentItem()
-        if cameras or current is None:
+        if cameras or current is None or _reference(current) is None:
             return (), cameras
         site_name, index = _reference(current)
         return ((site_name,), ()) if index is None else ((), ((site_name, index),))
@@ -284,7 +409,8 @@ class SiteNavigation(QFrame):
     def _paste(self) -> None:
         """Ctrl+V: into the site of the selected row (a camera row counts as its site)."""
         item = self._sites.currentItem()
-        self._on_site_action("paste_cameras", _reference(item)[0] if item else "")
+        reference = _reference(item) if item is not None else None
+        self._on_site_action("paste_cameras", reference[0] if reference else "")
 
     def _move_up(self) -> None:
         self._move_selected(-1)
@@ -298,12 +424,7 @@ class SiteNavigation(QFrame):
         sites, cameras = self._targets()
         order = [(site.name, tuple(range(len(site.cameras)))) for site in self._workspace.sites]
         if sites:
-            index = self._workspace.site_names.index(sites[0])
-            if not 0 <= index + step < len(order):
-                return
-            order[index], order[index + step] = order[index + step], order[index]
-            self._on_reorder(tuple(order))
-            self._select_rows({(sites[0], None)})
+            self._move_site(sites[0], step)
             return
         if not cameras or len({site_name for site_name, _index in cameras}) != 1:
             return   # cameras only move inside their own site; that belongs in the editor
@@ -320,24 +441,42 @@ class SiteNavigation(QFrame):
         self._on_reorder(tuple(order))
         self._select_rows({(site_name, index + step) for index in indices})
 
+    def _move_site(self, site_name: str, step: int) -> None:
+        """One row up or down among the rows beside it, as the list shows them: inside its
+        group, or past a whole group at the top level."""
+        row = next(row for row in self._site_rows() if _reference(row)[0] == site_name)
+        parent = row.parent()
+        siblings = (_children(parent) if parent is not None
+                    else [self._sites.topLevelItem(index) for index in range(self._sites.topLevelItemCount())])
+        target = siblings.index(row) + step
+        if not 0 <= target < len(siblings):
+            return
+        passed = [_reference(site)[0] for site in [siblings[target], *_children(siblings[target])]
+                  if _is_site(site)]
+        names = [_reference(site)[0] for site in self._site_rows() if _reference(site)[0] != site_name]
+        names.insert(names.index(passed[0]) if step < 0 else names.index(passed[-1]) + 1, site_name)
+        self._on_reorder(tuple((name, tuple(range(len(self._workspace.site(name).cameras))))
+                               for name in names))
+        self._select_rows({(site_name, None)})
+
     def _select_rows(self, references: set[ItemReference]) -> None:
         """Select rows of the rebuilt tree quietly: selecting is not choosing what to watch."""
         blocked = self._sites.blockSignals(True)
         self._sites.clearSelection()
-        for index in range(self._sites.topLevelItemCount()):
-            site = self._sites.topLevelItem(index)
-            for row in (site, *(site.child(child) for child in range(site.childCount()))):
-                if tuple(_reference(row)) in references:
-                    if row.parent() is None:
-                        self._sites.setCurrentItem(row)
-                    row.setSelected(True)
+        for row in self._rows():
+            reference = _reference(row)
+            if reference is not None and tuple(reference) in references:
+                if _is_site(row):
+                    self._sites.setCurrentItem(row)
+                row.setSelected(True)
         self._sites.blockSignals(blocked)
 
     def clear_picks(self) -> None:
         """The wall shows the whole site again, so its row is the one selected; the next
         Ctrl+click starts a new pick."""
         current = self._sites.currentItem()
-        site_row = current.parent() or current if current is not None else None
+        site_row = (current.parent() if current is not None and _is_camera(current)
+                    else current if current is not None and _is_site(current) else None)
         blocked = self._sites.blockSignals(True)
         self._sites.clearSelection()
         if site_row is not None:
@@ -350,13 +489,12 @@ class SiteNavigation(QFrame):
 
     def _apply_reorder(self) -> None:
         """Read the dragged order off the tree: each row still carries its original index."""
-        self._on_reorder(tuple(
-            (_reference(site)[0], tuple(_reference(site.child(row))[1] for row in range(site.childCount())))
-            for site in map(self._sites.topLevelItem, range(self._sites.topLevelItemCount()))))
+        self._on_reorder(tuple((_reference(site)[0], tuple(_reference(camera)[1] for camera in _children(site)))
+                               for site in self._site_rows()))
 
     def _show_context_menu(self, position) -> None:
         item = self._sites.itemAt(position)
-        if item is None:
+        if item is None or _reference(item) is None:   # a group row: what the empty list offers
             self._show_list_menu(position)
             return
         selected = self._selected_cameras()

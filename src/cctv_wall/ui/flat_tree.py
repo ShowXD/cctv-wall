@@ -1,4 +1,4 @@
-"""A two-level tree that draws its own hierarchy inside each row.
+"""A tree that draws its own hierarchy inside each row.
 
 The native Windows 11 style paints a selected row's background into the branch
 (indentation) column as a separate rounded block, and no stylesheet rule reaches it.
@@ -7,13 +7,22 @@ selection shape in every style.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QModelIndex, QPersistentModelIndex
+from PySide6.QtCore import QModelIndex, QPersistentModelIndex, Qt
 from PySide6.QtGui import QKeySequence, QMouseEvent, QShortcut
 from PySide6.QtWidgets import (QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QTreeWidget,
                                QTreeWidgetItem, QWidget)
 
 CHILD_INDENT = 22
-ARROW_WIDTH = 28   # click area at the left of a top-level row that toggles it
+ARROW_WIDTH = 28   # click area at the left of a foldable row that toggles it
+# Set on a row below the top level to give it a fold arrow even before it has children.
+FOLDABLE_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def _depth(index: QModelIndex | QPersistentModelIndex) -> int:
+    depth = 0
+    while index.parent().isValid():
+        index, depth = index.parent(), depth + 1
+    return depth
 
 
 class FlatTreeDelegate(QStyledItemDelegate):
@@ -24,9 +33,8 @@ class FlatTreeDelegate(QStyledItemDelegate):
     def initStyleOption(self, option: QStyleOptionViewItem,
                         index: QModelIndex | QPersistentModelIndex) -> None:
         super().initStyleOption(option, index)
-        if index.parent().isValid():
-            option.rect.adjust(CHILD_INDENT, 0, 0, 0)
-        else:
+        option.rect.adjust(CHILD_INDENT * _depth(index), 0, 0, 0)
+        if not index.parent().isValid() or index.data(FOLDABLE_ROLE):
             expanded = self._tree.isExpanded(index) and self._tree.model().hasChildren(index)
             arrow = "▾" if expanded else "▸"
             option.text = f"{arrow}  {option.text}"
@@ -34,9 +42,7 @@ class FlatTreeDelegate(QStyledItemDelegate):
     def updateEditorGeometry(self, editor: QWidget, option: QStyleOptionViewItem,
                              index: QModelIndex | QPersistentModelIndex) -> None:
         # Center the rename field inside the tall rows, aligned with the drawn text.
-        rect = option.rect.adjusted(3, 0, -3, 0)
-        if index.parent().isValid():
-            rect.adjust(CHILD_INDENT, 0, 0, 0)
+        rect = option.rect.adjusted(3 + CHILD_INDENT * _depth(index), 0, -3, 0)
         height = min(30, max(1, rect.height() - 8))
         editor.setGeometry(rect.x(), rect.y() + (rect.height() - height) // 2, rect.width(), height)
 
@@ -86,8 +92,9 @@ class FlatTree(QTreeWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         item = self.itemAt(event.position().toPoint())
-        if (item is not None and item.parent() is None and item.childCount()
-                and event.position().x() < ARROW_WIDTH):
+        indent = CHILD_INDENT * _depth(self.indexFromItem(item)) if item is not None else 0
+        if (item is not None and item.childCount()
+                and indent <= event.position().x() < indent + ARROW_WIDTH):
             item.setExpanded(not item.isExpanded())
             event.accept()
             return

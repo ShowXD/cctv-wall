@@ -14,7 +14,7 @@ from cctv_wall.i18n import Translator
 from cctv_wall.models import TILES_LIMIT, Workspace
 from cctv_wall.ui.ai_feed_editor import _CodePicker
 from cctv_wall.ui.ai_panel import _camera_colour
-from cctv_wall.ui.navigation import SiteNavigation, apply_order
+from cctv_wall.ui.navigation import SiteNavigation, apply_order, grouped_sites
 from cctv_wall.ui.site_commands import delete_items
 
 
@@ -62,6 +62,66 @@ class _FirstEntryMenu(QMenu):
         self.actions()[0].trigger()
 
 
+class TestSiteGroups:
+    """Sites named "縣市－區" fold under their city, and the search box narrows the list."""
+
+    NAMES = ("台中市－中區", "1N1", "台中市－東區", "新北市－板橋區")
+
+    def _navigation(self, active: str = "台中市－東區"):
+        _app()
+        workspace = Workspace.from_raw({"last_site": active, "sites": [
+            {"name": name, "cameras": [{"name": f"{name} 路口{camera}", "url": f"rtsp://10.0.{site}.{camera}/s"}
+                                       for camera in (1, 2)]}
+            for site, name in enumerate(self.NAMES)]})
+        moves: list = []
+        navigation = SiteNavigation(lambda _name: None, lambda: None, lambda _a, _s: None,
+                                    Translator("en"), lambda _s, _c: None, moves.append,
+                                    lambda _a, _s, _i: None, lambda _picked: None)
+        navigation.set_workspace(workspace)
+        return navigation, navigation._sites, moves
+
+    @staticmethod
+    def _top(tree) -> list[str]:
+        return [tree.topLevelItem(index).text(0) for index in range(tree.topLevelItemCount())]
+
+    def test_a_shared_prefix_makes_a_group_and_a_lone_one_does_not(self):
+        assert grouped_sites(self.NAMES) == [("台中市", ["台中市－中區", "台中市－東區"]),
+                                             (None, ["1N1"]), (None, ["新北市－板橋區"])]
+
+    def test_groups_start_folded_except_the_one_on_screen(self):
+        _navigation, tree, _moves = self._navigation()
+        assert self._top(tree) == ["台中市", "1N1", "新北市－板橋區"]
+        city = tree.topLevelItem(0)
+        assert city.isExpanded() and [city.child(i).text(0) for i in range(2)] == ["中區", "東區"]
+        assert city.child(1).toolTip(0).startswith("台中市－東區\n")
+        assert tree.currentItem() is city.child(1)
+        navigation, tree, _moves = self._navigation(active="1N1")
+        assert not tree.topLevelItem(0).isExpanded()
+
+    def test_search_keeps_matches_with_their_path_and_clearing_restores_the_folding(self):
+        navigation, tree, _moves = self._navigation(active="1N1")
+        navigation._search.setText("東區")
+        city = tree.topLevelItem(0)
+        assert not city.isHidden() and city.isExpanded()
+        assert city.child(0).isHidden() and not city.child(1).isHidden()
+        assert not city.child(1).child(0).isHidden()          # a matching site keeps its cameras
+        assert tree.topLevelItem(1).isHidden() and tree.topLevelItem(2).isHidden()
+        navigation._search.setText("路口2")                     # cameras match by their own name
+        assert not city.child(0).child(1).isHidden() and city.child(0).child(0).isHidden()
+        navigation._search.clear()
+        assert not any(row.isHidden() for row in navigation._rows())
+        assert not city.isExpanded()                           # folded again, as before the search
+
+    def test_alt_arrows_move_a_site_inside_its_group_or_past_a_whole_group(self):
+        navigation, tree, moves = self._navigation()
+        navigation._move_site("台中市－東區", -1)
+        assert [name for name, _cameras in moves[-1]] == ["台中市－東區", "台中市－中區", "1N1", "新北市－板橋區"]
+        navigation._move_site("台中市－中區", -1)                 # already first in its group
+        navigation._move_site("1N1", -1)                         # up past the whole 台中市 group
+        assert [name for name, _cameras in moves[-1]] == ["1N1", "台中市－中區", "台中市－東區", "新北市－板橋區"]
+        assert len(moves) == 2
+
+
 class TestSitePicking:
     """Ctrl and Shift on the main window's site list work as they do in the settings window."""
 
@@ -84,6 +144,12 @@ class TestSitePicking:
         navigation.activateWindow()   # shortcuts only reach an active window
         QTest.qWaitForWindowActive(navigation)
         return navigation, navigation._sites, picks
+
+    def test_hovering_shows_the_whole_site_and_camera_name(self):
+        # 側欄窄時名稱會被截成「…」，滑鼠移上去要看得到完整名稱。
+        _navigation, tree, _picks = self._navigation()
+        assert tree.topLevelItem(0).toolTip(0) == "A\n3 cameras configured"
+        assert tree.topLevelItem(0).child(0).toolTip(0) == "rtsp://10.0.0.1/s"
 
     def test_alt_arrows_move_the_selected_cameras_together(self):
         navigation, tree, _picks = self._navigation()
