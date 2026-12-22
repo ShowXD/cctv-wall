@@ -15,7 +15,7 @@ from cctv_wall.i18n import Translator
 from cctv_wall.models import Camera
 from cctv_wall.player import NullPlayerFactory, PlaybackState, PlaybackStats
 from cctv_wall.ui.view_mode import ViewMode
-from cctv_wall.ui.wall import (DEAD_STATES, MAX_RECONNECT_BACKOFF_TICKS, WallView, _AiLine, _Tile,
+from cctv_wall.ui.wall import (DEAD_STATES, MAX_RECONNECT_BACKOFF_TICKS, QUIET_GRACE_TICKS, WallView, _AiLine, _Tile,
                                _due_for_retry, _release_detached, stats_text)
 
 
@@ -120,6 +120,66 @@ class TestOutageNotice:
 
     def test_a_tile_being_retried_says_so_instead(self):
         assert "Reconnecting" in self._message(_tile(), retried=True)
+
+
+class TestQuietReconnect:
+    """有些來源固定週期結束串流：曾有畫面的格子立刻靜默重連，靜默重連也失敗才顯示提示。"""
+
+    def _wall(self) -> tuple[WallView, NullPlayerFactory]:
+        _ = QApplication.instance() or QApplication([])
+        factory = NullPlayerFactory()
+        wall = WallView(factory, 4, Translator("en"), on_focus=lambda _camera: None,
+                        on_health_change=lambda: None, on_stream_change=lambda _camera, _stream: None)
+        wall.show_page([Camera(url="rtsp://192.0.2.1/s")])
+        while wall._pending_starts:
+            wall._start_next()
+        return wall, factory
+
+    def test_a_stream_that_ends_after_playing_reconnects_without_a_notice(self):
+        wall, factory = self._wall()
+        tile = wall._tiles[0]
+        wall.audit_now()
+        tile.player.reported_state = PlaybackState.ENDED
+        wall.audit_now()
+        assert len(factory.players) == 2 and tile.reconnects == 1
+        assert tile.view._notice.isHidden()
+        wall.stop()
+
+    def test_the_notice_shows_once_the_quiet_attempt_fails_too(self):
+        wall, factory = self._wall()
+        tile = wall._tiles[0]
+        wall.audit_now()
+        factory._state = PlaybackState.ENDED
+        tile.player.reported_state = PlaybackState.ENDED
+        wall.audit_now()                          # quiet reconnect, but it ends again
+        for _ in range(QUIET_GRACE_TICKS):        # it still gets time to come back
+            wall.audit_now()
+            assert tile.view._notice.isHidden() and len(factory.players) == 2
+        wall.audit_now()
+        assert not tile.view._notice.isHidden()
+        wall.stop()
+
+    def test_a_slow_quiet_reconnect_that_plays_within_the_grace_stays_silent(self):
+        wall, factory = self._wall()
+        tile = wall._tiles[0]
+        wall.audit_now()
+        factory._state = PlaybackState.IDLE       # libvlc reports IDLE right after play()
+        tile.player.reported_state = PlaybackState.ENDED
+        wall.audit_now()
+        wall.audit_now()
+        tile.player.reported_state = PlaybackState.PLAYING
+        wall.audit_now()
+        tile.player.reported_state = PlaybackState.ENDED   # the next period ends: quiet again
+        wall.audit_now()
+        assert tile.view._notice.isHidden() and len(factory.players) == 3
+        wall.stop()
+
+    def test_a_tile_that_never_played_shows_the_notice_at_once(self):
+        tile = _tile()
+        assert tile.take_quiet_reconnect() is False
+        tile.mark_playing()
+        assert tile.take_quiet_reconnect() is True
+        assert tile.take_quiet_reconnect() is False
 
 
 class TestAiLine:
