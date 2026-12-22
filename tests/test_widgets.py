@@ -150,6 +150,17 @@ class TestSitePicking:
         assert updated.site_names == ("A", "B")
         assert [camera.label for camera in updated.site("A").cameras] == ["rtsp://10.0.0.2/s"]
 
+    def test_right_click_on_another_site_neither_switches_nor_connects(self):
+        navigation, tree, _picks = self._navigation()
+        self._click(tree, tree.topLevelItem(0))
+        chosen: list[str] = []
+        navigation._on_site_selected = chosen.append
+        point = tree.visualItemRect(tree.topLevelItem(1)).center()
+        QTest.mouseClick(tree.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, point)
+        with mock.patch("cctv_wall.ui.navigation.QMenu", _FirstEntryMenu):
+            navigation._show_context_menu(point)
+        assert chosen == [] and tree.currentItem() is tree.topLevelItem(0)
+
     @staticmethod
     def _click(tree, item, modifier=Qt.KeyboardModifier.NoModifier):
         QTest.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, modifier,
