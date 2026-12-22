@@ -148,7 +148,7 @@ class ControlBar(QFrame):
                  on_fill: Callable[[], None], on_strict_sync: Callable[[bool], None],
                  on_ai_panel: Callable[[], None], on_stats: Callable[[bool], None],
                  on_stats_corner: Callable[[str], None], on_reset_layout: Callable[[], None],
-                 on_reload: Callable[[], None], on_logs: Callable[[], None]) -> None:
+                 on_logs: Callable[[], None]) -> None:
         super().__init__()
         self._translator = translator
         self.setObjectName("controlBar")
@@ -199,17 +199,14 @@ class ControlBar(QFrame):
         reset_button = self._icon_button(painted_icon(ICON_SIZE, _draw_layout),
                                          translator.t("reset_layout_tip"), on_reset_layout)
         box.addWidget(reset_button)
-        reload_button = self._icon_button(QStyle.StandardPixmap.SP_BrowserReload,
-                                          translator.t("reload_tip"), on_reload)
-        box.addWidget(reload_button)
         logs_button = self._icon_button(QStyle.StandardPixmap.SP_FileDialogDetailedView,
                                         translator.t("logs"), on_logs)
         box.addWidget(logs_button)
         # Too narrow a window folds buttons into ⋯, least needed first; the menu offers them all.
-        self._foldable = (logs_button, reload_button, reset_button, self._theme, self._language,
+        self._foldable = (logs_button, reset_button, self._theme, self._language,
                           self._stats_button, self._sync_button, self._fill_button)
         # Menu entries need short names; the buttons' tooltips are whole sentences.
-        self._menu_labels = {logs_button: translator.t("logs"), reload_button: translator.t("reload_short"),
+        self._menu_labels = {logs_button: translator.t("logs"),
                              reset_button: translator.t("reset_layout_short"),
                              self._stats_button: translator.t("stats_short"),
                              self._sync_button: translator.t("sync_short"),

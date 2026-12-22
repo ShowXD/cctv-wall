@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-12-22（#29 窄視窗頂部列）
+> 最後更新：2026-12-22（#24～#27、#29 已合併 main；#28 在分支 feature/app-icon）
 
 ---
 
@@ -39,17 +39,61 @@ uv run build cctv-wall         # 打包（一律 onefile）
 
 ---
 
-## 2026-12-22：#29 窄視窗頂部列（分支 `fix/narrow-toolbar`）
+## 2026-12-22：#29 窄視窗頂部列（分支 `fix/narrow-toolbar`，PR 合併 main）
 
 - 原因：`QLabel` 的 minimumSizeHint 是整段文字，加上所有按鈕的寬度超過視窗時，版面只能把元件疊在一起。
 - `_MarqueeLabel`（地點名稱）：minimumSizeHint 固定 `TITLE_MIN_WIDTH`（120），放不下時以 30 ms／1 px 捲動、
   每輪開頭停 1.8 秒；放得下時用 QLabel 原本的繪製。移除原本 220 px 截斷。
 - `ControlBar._fit()`（resizeEvent 與文字變動時）：全部顯示 → 不夠寬就先藏 CPU／記憶體 → 再依 `_foldable`
-  順序（紀錄、重新連線、回復版面、外觀、語言、攝影機狀態、同步、填滿）一個個藏，`⋯` 選單開啟時才依隱藏的
+  順序（紀錄、回復版面、外觀、語言、攝影機狀態、同步、填滿）一個個藏，`⋯` 選單開啟時才依隱藏的
   按鈕建立項目（語言用子選單、外觀直接掛原本的選單、其餘按下原按鈕；攝影機狀態的角落選擇只在按鈕上）。
   `_required_width` 以 sizeHint 加總，地點名稱以最小寬度計。
 - 實機（套正式樣式、側欄預設寬）：1400 寬收起 2 個，1100 收起 6 個，960 只剩換頁與格數。
 - 檢查：pytest 285 passed（新增 `TestControlBar` 2 項）。
+
+---
+
+## 2026-12-22：#27 F5／Ctrl+R 重新連線（分支 `feature/refresh-shortcut`，PR 合併 main）
+
+- `MainWindow._reconnect`：放大中只呼叫 `WallView.reconnect_camera`（原 `_retry_camera`，改為公開），
+  否則 `_show_current_page` 重建本頁。用 `QShortcut`（F5、Ctrl+R 都不是打字鍵，在文字框裡按也不會跟輸入衝突）。
+- 移除頂部列 `↻` 按鈕與 `reload_tip` 翻譯。
+- 檢查：pytest 新增 1 項；實機以 `QTest.keyClick` 確認 F5、Ctrl+R 都會觸發。
+
+---
+
+## 2026-12-22：#26 地點清單縣市分組與搜尋（分支 `feature/site-grouping`，PR 合併 main）
+
+- 分組只看名稱，設定檔格式不變：`navigation.site_group()` 取第一個 `－`／`-` 前的文字，`grouped_sites()` 只在
+  同一前綴有兩個以上地點時成組（單獨一個不成組），組的位置是它第一個地點的位置。組內地點只顯示「區」，提示仍是全名。
+- 三層之後不能再用 `parent()` 判斷列的種類：改用 UserRole 資料（縣市列為 None、地點列 `(名稱, None)`、
+  攝影機列 `(名稱, 索引)`），以 `_rows()`／`_site_rows()` 依畫面順序走訪。拖曳排序與 Alt+↑↓ 都以畫面順序產生
+  新的地點順序，所以不連續的同縣市地點在第一次排序後會被排在一起。
+- 收合狀態：重建時保留「展開的縣市」與「收合的地點」；縣市預設收合，目前地點換了才自動展開它的縣市（`_shown_site`）。
+  搜尋時先記住收合狀態，清空後還原；篩選與還原都擋住訊號，避免收合把目前列移到地點而被當成切換。
+- `FlatTree` 改為任意層：縮排 `CHILD_INDENT × 深度`，最上層或有 `FOLDABLE_ROLE` 的列畫箭頭，箭頭點擊區隨縮排。
+  設定視窗仍是兩層，行為不變。
+- 實機（使用者 23 個「台中市－XX區」）：全部收在「台中市」下；搜尋「大肚」留下大肚區與名稱含大肚的其他區攝影機。
+  側欄 160 px 時第三層攝影機名稱很短（滑鼠提示有全名）。
+- 檢查：pytest 新增 `TestSiteGroups` 4 項，全部通過。
+
+---
+
+## 2026-12-22：#25 地點清單滑鼠提示完整名稱（分支 `fix/site-tooltip`，PR 合併 main）
+
+- 地點列的提示原本只有「已設定 N 支攝影機」，改為「地點名稱＋換行＋台數」；攝影機列本來就提示 `camera.label`。
+- 檢查：pytest 新增 1 項（test_widgets 14 passed）；實機送 `QHelpEvent` 確認兩種列的 `QToolTip` 都顯示完整名稱。
+
+---
+
+## 2026-12-22：#24 開啟時的視窗大小（分支 `fix/window-size`，PR 合併 main）
+
+- 移除開啟時把每格調成 16:9 的 `_fit_to_video`／
+  `layout.fit_window_to_video`／`WallView.video_surface_size`。3×2 的格子會因此拉成約 2.5:1，且關閉時存下，
+  每次開都扁。改為 `layout.window_geometry()`：紀錄比 `MAX_WINDOW_ASPECT`（2.0）扁、大於螢幕可用範圍，
+  或中心點不在任何螢幕上（`QGuiApplication.screenAt`）時，以可用範圍的 80% 置中開啟。
+  檢查：pytest 282 passed；實機建 `MainWindow`（1920×1032）：1586×632 → 1536×826 置中，1280×800 照舊，
+  位置在 -9000 → 置中。
 
 ---
 

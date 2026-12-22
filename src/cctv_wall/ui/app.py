@@ -7,8 +7,8 @@ from dataclasses import replace
 from threading import Timer
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QObject, QTimer, Qt
-from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QObject, QPoint, QTimer, Qt
+from PySide6.QtGui import QGuiApplication, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QComboBox, QLineEdit,
                                QMainWindow, QMessageBox, QPlainTextEdit, QSplitter, QTextEdit, QVBoxLayout,
                                QWidget)
@@ -103,7 +103,6 @@ class MainWindow(QMainWindow):
         self._restore_geometry(workspace.geometry)
         self._build_ui()
         self._grips = FramelessGrips(self)
-        self._fitted_to_video = False
         self._apply_view_mode()
         self._reload_sites()
         self._resource_timer = QTimer(self)
@@ -117,7 +116,8 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("PgDown"), self, activated=self._next_page)
         QShortcut(QKeySequence("Ctrl+PgUp"), self, activated=lambda: self._step_site(-1))
         QShortcut(QKeySequence("Ctrl+PgDown"), self, activated=lambda: self._step_site(1))
-        QShortcut(QKeySequence("F5"), self, activated=self._show_current_page)
+        QShortcut(QKeySequence("F5"), self, activated=self._reconnect)
+        QShortcut(QKeySequence("Ctrl+R"), self, activated=self._reconnect)
         # A filter rather than shortcuts: Tab is taken by focus traversal before any shortcut.
         QApplication.instance().installEventFilter(self)
 
@@ -260,7 +260,6 @@ class MainWindow(QMainWindow):
             on_ai_panel=self._on_ai_panel_toggled,
             on_stats=self._on_stats_toggled, on_stats_corner=self._on_stats_corner,
             on_reset_layout=self._reset_layout,
-            on_reload=self._show_current_page,
             on_logs=self._show_logs)
         layout_box.addWidget(self._control_bar)
         self._wall = WallView(self._factory, self._workspace.tiles_per_page, self._translator,
@@ -377,32 +376,6 @@ class MainWindow(QMainWindow):
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint, frameless)
         self.show()   # changing window flags hides the window
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        if not self._fitted_to_video:
-            self._fitted_to_video = True
-            # The grid has its real size only after this first show has been laid out.
-            QTimer.singleShot(0, self._fit_to_video)
-
-    def _fit_to_video(self) -> None:
-        """Only at opening: size the window so each tile is 16:9; later resizes are the operator's."""
-        surface = self._wall.video_surface_size()
-        if surface is None or self.isMaximized() or self.isFullScreen():
-            return
-        available = self.screen().availableGeometry()
-        frame_w = self.frameGeometry().width() - self.width()
-        frame_h = self.frameGeometry().height() - self.height()
-        width, height = layout.fit_window_to_video(
-            (self.width(), self.height()), surface, layout.grid_shape(self._wall.tile_count),
-            (self.minimumWidth(), self.minimumHeight()),
-            (available.width() - frame_w, available.height() - frame_h))
-        self.resize(width, height)
-        # A taller window may now run off the screen; pull it back without moving it otherwise.
-        frame = self.frameGeometry()
-        x = min(frame.left(), available.right() - frame.width() + 1)
-        y = min(frame.top(), available.bottom() - frame.height() + 1)
-        self.move(max(x, available.left()), max(y, available.top()))
-
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._grips.relayout()
@@ -415,6 +388,13 @@ class MainWindow(QMainWindow):
         self._navigation.set_workspace(self._workspace)
         self._page = 0
         self._show_current_page()
+
+    def _reconnect(self) -> None:
+        """F5 / Ctrl+R: every tile on the page, or only the enlarged one."""
+        if self._focused_camera is not None:
+            self._wall.reconnect_camera(self._focused_camera)
+        else:
+            self._show_current_page()
 
     def _show_current_page(self) -> None:
         self._use_backend(self._workspace.strict_sync, self._needs_frame_timestamps)
@@ -805,12 +785,18 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, self._translator.t("save_error"), str(error))
 
     def _restore_geometry(self, geometry: str) -> None:
+        saved = None
+        screen = None
         match = re.fullmatch(r"(\d+)x(\d+)([+-]\d+)([+-]\d+)", geometry)
         if match:
             width, height, x, y = map(int, match.groups())
-            self.setGeometry(x, y, width, height)
-        else:
-            self.resize(1280, 800)
+            screen = QGuiApplication.screenAt(QPoint(x + width // 2, y + height // 2))
+            if screen is not None:   # a monitor since unplugged would open the window off screen
+                saved = (x, y, width, height)
+        area = (screen or QGuiApplication.primaryScreen()).availableGeometry()
+        self.setGeometry(*layout.window_geometry(
+            saved, (area.x(), area.y(), area.width(), area.height()),
+            (self.minimumWidth(), self.minimumHeight())))
 
     def shutdown(self, persist: bool = True) -> None:
         """Release native resources once; dry-run callers can opt out of persistence."""
