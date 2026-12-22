@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-12-22（#24～#27、#29 已合併 main；#28 在分支 feature/app-icon）
+> 最後更新：2026-12-22（#24～#29 已合併 main）
 
 ---
 
@@ -36,6 +36,18 @@ uv run build cctv-wall         # 打包（一律 onefile）
 | `--check` | 開發環境回報 `strict sync : available` |
 
 **exe 比先前記錄的 186 MB 大了約 36 MB，這是刻意的**——見陷阱 3。
+
+---
+
+## 2026-12-22：#28 執行檔與視窗圖示（分支 `feature/app-icon`，PR 合併 main）
+
+- `src/cctv_wall/icon.ico`（16～256 共 7 種尺寸）：螢幕裡一隻眼睛、螢幕下緣正中央琥珀燈，左右鏡像完全對稱。
+  使用者要求低彩度、配色要搭、一眼看出用途、對稱；試過影像牆＋攝影機、單純攝影機標誌都被認為不好辨認。
+  配色：底 #2E3A46、眼白 #E8E4DC、螢幕框與虹膜 #7A93A8、螢幕與瞳孔 #1E262E、燈 #D9A441。
+- 執行時 `__main__.APP_ICON`（模組旁的 icon.ico）→ `QApplication.setWindowIcon`；Windows 另設
+  `SetCurrentProcessExplicitAppUserModelID("CCTVWall")`，否則 `uv run` 時工作列歸在 python.exe 下、顯示 Python 圖示。
+- `cctv_wall.spec`：`EXE(icon=...)`，並把 icon.ico 以 datas 放進 bundle 的 `cctv_wall/`（執行期同一路徑可用）。
+- 檢查：pytest 283 passed、`--dry-run` 0；實機截圖確認標題列與工作列都是新圖示；`uv run build` 後以 `ExtractAssociatedIcon` 確認 exe 圖示。
 
 ---
 
