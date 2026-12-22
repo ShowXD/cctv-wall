@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import math
 
-VIDEO_ASPECT = 16 / 9   # 一般監視攝影機的畫面比例
+# 開啟時沿用上次的視窗大小；比這更扁（例如舊版自動調成每格 16:9 留下的）就改用預設大小。
+MAX_WINDOW_ASPECT = 2.0
+DEFAULT_WINDOW_SHARE = 0.8   # 預設視窗佔螢幕可用範圍的比例
 
 
 def grid_shape(tile_count: int) -> tuple[int, int]:
@@ -24,24 +26,21 @@ def grid_step(index: int, count: int, step: int) -> int:
     return target if 0 <= target < count else index
 
 
-def fit_window_to_video(window: tuple[int, int], surface: tuple[int, int], grid: tuple[int, int],
-                        minimum: tuple[int, int], limit: tuple[int, int]) -> tuple[int, int]:
-    """讓每格影像剛好 16:9 的視窗大小 (寬, 高)。
+def window_geometry(saved: tuple[int, int, int, int] | None, available: tuple[int, int, int, int],
+                    minimum: tuple[int, int]) -> tuple[int, int, int, int]:
+    """開啟時的視窗 (x, y, 寬, 高)：上次的大小合理就沿用，否則以螢幕可用範圍的一定比例置中。
 
-    用量測到的一格影像大小反推，而不是重算邊距與格距：版面細節改了也不會算錯。
-    先保留寬度只調高度；高度超出螢幕或低於視窗最小高度時，把高度固定在那個界線，改調寬度。
+    saved 是 None 表示沒有紀錄，或紀錄的位置已不在任何螢幕上。
     """
-    (window_w, window_h), (surface_w, surface_h), (rows, columns) = window, surface, grid
-    (minimum_w, minimum_h), (limit_w, limit_h) = minimum, limit
-    if rows <= 0 or columns <= 0 or surface_w <= 0 or surface_h <= 0:
-        return window
-    height = window_h + rows * (surface_w / VIDEO_ASPECT - surface_h)
-    if minimum_h <= height <= limit_h:
-        return window_w, round(height)
-    target_h = limit_h if height > limit_h else minimum_h
-    surface_h_at_target = surface_h + (target_h - window_h) / rows
-    width = window_w + columns * (surface_h_at_target * VIDEO_ASPECT - surface_w)
-    return min(max(round(width), minimum_w), limit_w), target_h
+    (area_x, area_y, area_w, area_h), (minimum_w, minimum_h) = available, minimum
+    if saved is not None:
+        _, _, width, height = saved
+        if (height > 0 and width / height <= MAX_WINDOW_ASPECT
+                and width <= area_w and height <= area_h):
+            return saved
+    width = min(max(round(area_w * DEFAULT_WINDOW_SHARE), minimum_w), area_w)
+    height = min(max(round(area_h * DEFAULT_WINDOW_SHARE), minimum_h), area_h)
+    return area_x + (area_w - width) // 2, area_y + (area_h - height) // 2, width, height
 
 
 def page_count(total: int, per_page: int) -> int:
