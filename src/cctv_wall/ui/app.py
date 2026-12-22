@@ -162,6 +162,7 @@ class MainWindow(QMainWindow):
             target = layout.grid_step(current, len(cameras), step)
             if target != current and self._wall.focus_camera(cameras[target]):
                 self._focused_camera = cameras[target]
+                self._wall.show_camera_caption(cameras[target].label)
                 self._watch_ai()
                 self._refresh_status()
             return
@@ -172,8 +173,8 @@ class MainWindow(QMainWindow):
         self._wall.select_camera(cameras[layout.grid_step(cameras.index(selected), len(cameras), step)])
 
     def _tab_site(self, step: int) -> None:
-        """Tab: the next site. Enlarged, it stays enlarged on that site's first camera and names
-        the site over the wall; sites without cameras are skipped."""
+        """Tab: the next site. Enlarged, it stays enlarged on that site's first camera; sites
+        without cameras are skipped."""
         if self._focused_camera is None:
             self._step_site(step)
             return
@@ -188,8 +189,7 @@ class MainWindow(QMainWindow):
             return
         self._on_site_selected(site.name)
         self._navigation.set_workspace(self._workspace)
-        self._toggle_camera_focus(self._cameras[0])
-        self._wall.show_caption(site.name)
+        self._toggle_camera_focus(self._cameras[0], announce=False)
 
     @property
     def _site(self) -> Site | None:
@@ -466,6 +466,7 @@ class MainWindow(QMainWindow):
         self._remember_site(site_name)
         self._page = 0
         self._show_current_page()
+        self._wall.show_caption(site_name)
 
     def _on_camera_selected(self, site_name: str, camera: Camera) -> None:
         """Jump to one camera: switch site, turn to its page, then enlarge it.
@@ -475,6 +476,7 @@ class MainWindow(QMainWindow):
         if self._focused_camera == camera and site_name == self._active_site_name:
             self._toggle_camera_focus(camera)
             return
+        same_site = site_name == self._active_site_name   # a new site is named big instead
         self._exit_camera_focus_if_needed()
         self._clear_picked_cameras()
         self._on_site_selected(site_name)
@@ -485,7 +487,7 @@ class MainWindow(QMainWindow):
         if page != self._page:
             self._page = page
             self._show_current_page()
-        self._toggle_camera_focus(camera)
+        self._toggle_camera_focus(camera, announce=same_site)
 
     def _on_cameras_picked(self, picks: tuple[tuple[str, int], ...]) -> None:
         """Cameras selected in the list and played together from its menu, from any sites: two or more fill the wall on their own, one is
@@ -755,11 +757,12 @@ class MainWindow(QMainWindow):
             return (self._focused_camera,)
         return tuple(camera for _site, camera in self._picked_cameras) or self._cameras
 
-    def _toggle_camera_focus(self, camera: Camera) -> None:
+    def _toggle_camera_focus(self, camera: Camera, announce: bool = True) -> None:
         """Reflow an existing tile; focus must never tear down a healthy RTSP session.
 
         Only the wall changes: navigation, toolbar and AI panel stay usable, so the
         enlarged camera can be compared with its results and left the same way it was entered.
+        Enlarging names the camera at the top unless `announce` is off.
         """
         if self._focused_camera == camera:
             self._wall.restore_grid()
@@ -771,6 +774,8 @@ class MainWindow(QMainWindow):
             self._page_before_focus = self._page
             self._focused_camera = camera
             self._page = 0
+            if announce:
+                self._wall.show_camera_caption(camera.label)
         self._watch_ai()
         self._refresh_status()
 

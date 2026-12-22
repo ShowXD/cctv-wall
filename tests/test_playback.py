@@ -35,6 +35,22 @@ class TestWindowGeometry:
         assert layout.window_geometry((0, 0, 2400, 1300), (0, 0, 900, 560), MIN) == (0, 0, 900, 560)
 
 
+class TestCaptionSize:
+    def test_a_long_name_fills_the_width_share(self):
+        from cctv_wall.ui.wall import caption_pixel_size
+        # 1000 px wide at 100 px; the wall is 1000 x 1000: 88% of the width is 880 px.
+        assert caption_pixel_size(1000, 140, 100, 1000, 1000) == 88
+
+    def test_a_short_name_stops_at_the_height_share(self):
+        from cctv_wall.ui.wall import caption_pixel_size
+        # Two characters would need 440 px to span 88% of 1000; 45% of 600 high caps it at 270 / 1.4.
+        assert caption_pixel_size(200, 140, 100, 1000, 600) == 192
+
+    def test_nothing_measured_keeps_the_reference_size(self):
+        from cctv_wall.ui.wall import caption_pixel_size
+        assert caption_pixel_size(0, 0, 100, 1000, 600) == 100
+
+
 class TestGrid:
     @pytest.mark.parametrize("count,shape", [
         (0, (0, 0)), (2, (1, 2)), (5, (2, 3)), (10, (3, 4)),

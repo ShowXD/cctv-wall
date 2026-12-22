@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Thread
 from typing import Callable, Sequence
 
-from PySide6.QtCore import QPoint, QPropertyAnimation, QTimer, Qt
-from PySide6.QtGui import QAction, QContextMenuEvent, QMouseEvent
+from PySide6.QtCore import QPropertyAnimation, QRect, QRectF, QTimer, Qt
+from PySide6.QtGui import (QAction, QColor, QContextMenuEvent, QFont, QFontDatabase, QFontMetrics,
+                           QImage, QMouseEvent, QPainter)
 from PySide6.QtWidgets import (QFrame, QInputDialog, QLabel, QMenu, QSizePolicy, QSplitter,
                                QVBoxLayout, QWidget)
 
@@ -26,8 +28,21 @@ PLAYBACK_CONFIRMATION_INTERVAL_MS = 250
 # camera stuck connecting does not keep a 250 ms timer running for the whole session.
 PLAYBACK_CONFIRMATION_TICKS = 120
 AI_FLASH_MS = 1000
-CAPTION_HOLD_MS = 900
-CAPTION_FADE_MS = 1200
+# The site name dropped over the wall on a site change: huge, pure white, cut in at once,
+# held still while the video keeps moving, then gone quickly.
+CAPTION_HOLD_MS = 2500
+CAPTION_FADE_MS = 200
+CAPTION_WIDTH_SHARE = 0.88    # of the wall's width
+CAPTION_HEIGHT_SHARE = 0.45   # a short name must not grow taller than this
+# The camera name shown at the top when the enlarged camera changes within a site.
+CAMERA_CAPTION_WIDTH_SHARE = 0.6
+CAMERA_CAPTION_HEIGHT_SHARE = 0.08
+CAMERA_CAPTION_TOP_SHARE = 0.05
+# A soft shadow, just enough to part white letters from a bright picture.
+CAPTION_SHADOW_ALPHA = 150
+CAPTION_SHADOW_BLUR_SHARE = 0.05   # of the pixel size
+CAPTION_FONT_FILE = Path(__file__).resolve().parents[1] / "fonts" / "NotoSansTC-VF.ttf"
+CAPTION_FALLBACK_FAMILY = "Microsoft JhengHei"
 STATS_INTERVAL_MS = 1000
 STATE_EXPLANATION_KEYS = {
     PlaybackState.OPENING: "connection_waiting",
@@ -105,15 +120,53 @@ class _AiLine(QLabel):
         self.setStyleSheet(f"border-left: 4px solid {self._colour};")
 
 
-class _Caption(QLabel):
-    """A name flashed over the wall. Its own tool-tip window: a Qt child would sit under the
-    native video windows and never be seen."""
+def caption_pixel_size(advance: int, height: int, reference: int, area_width: int,
+                       area_height: int, width_share: float = CAPTION_WIDTH_SHARE,
+                       height_share: float = CAPTION_HEIGHT_SHARE) -> int:
+    """Pixel size that makes a name measured at `reference` px fill the wall's width share,
+    unless that would make it taller than the height share."""
+    if advance <= 0 or height <= 0:
+        return reference
+    return max(1, int(reference * min(area_width * width_share / advance,
+                                      area_height * height_share / height)))
 
-    def __init__(self) -> None:
-        super().__init__(None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
-        self.setObjectName("siteCaption")
+
+_caption_family: str | None = None
+
+
+def _caption_font_family() -> str:
+    """The bundled heavy face, so every PC shows the same; loaded once, on first use."""
+    global _caption_family
+    if _caption_family is None:
+        font_id = QFontDatabase.addApplicationFont(str(CAPTION_FONT_FILE))
+        families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+        if not families:
+            logger().warning("caption font %s could not be loaded", CAPTION_FONT_FILE)
+        _caption_family = families[0] if families else CAPTION_FALLBACK_FAMILY
+    return _caption_family
+
+
+class _Caption(QWidget):
+    """A site name dropped over the wall. Its own see-through window: a Qt child would sit
+    under the native video windows and never be seen. Only the letters are drawn — no plate,
+    outline or glow, and only a faint soft shadow. With `top_share` it is set at that height
+    instead of the middle."""
+
+    def __init__(self, owner: QWidget, width_share: float = CAPTION_WIDTH_SHARE,
+                 height_share: float = CAPTION_HEIGHT_SHARE, top_share: float | None = None) -> None:
+        # Tool, owned by the main window: above the wall without being above other programs.
+        super().__init__(owner, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.NoDropShadowWindowHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._text = ""
+        self._width_share, self._height_share, self._top_share = width_share, height_share, top_share
+        self._shadow = QImage()
+        self._blur = 1.0
+        self._font = QFont(_caption_font_family())
+        self._font.setWeight(QFont.Weight.Black)
+        self._font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 96)   # set tight
         self._fade = QPropertyAnimation(self, b"windowOpacity", self)
         self._fade.setDuration(CAPTION_FADE_MS)
         self._fade.setStartValue(1.0)
@@ -123,14 +176,60 @@ class _Caption(QLabel):
         self._hold.setSingleShot(True)
         self._hold.timeout.connect(self._fade.start)
 
-    def flash(self, text: str, centre: QPoint) -> None:
+    def flash(self, text: str, area: QRect) -> None:
+        """Cut in over `area` (global coordinates) at full size and opacity: no build-up."""
         self._fade.stop()
-        self.setText(text)
-        self.adjustSize()
-        self.move(centre - self.rect().center())
+        self._text = text
+        reference = 100
+        self._font.setPixelSize(reference)
+        metrics = QFontMetrics(self._font)
+        pixel_size = caption_pixel_size(metrics.horizontalAdvance(text), metrics.height(), reference,
+                                        area.width(), area.height(), self._width_share, self._height_share)
+        self._font.setPixelSize(pixel_size)
+        self.setGeometry(area)
+        self._blur = max(2.0, pixel_size * CAPTION_SHADOW_BLUR_SHARE)
+        self._shadow = self._shadow_image(1 / self._blur)
         self.setWindowOpacity(1.0)
         self.show()
+        self.raise_()
+        self.update()
         self._hold.start(CAPTION_HOLD_MS)
+
+    def _text_rect(self, width: float, height: float) -> tuple[float, float, float, float]:
+        if self._top_share is None:
+            return 0, 0, width, height
+        return 0, height * self._top_share, width, height * (1 - self._top_share)
+
+    def _alignment(self) -> Qt.AlignmentFlag:
+        if self._top_share is None:
+            return Qt.AlignmentFlag.AlignCenter
+        return Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop
+
+    def _shadow_image(self, scale: float) -> QImage:
+        """The letters in black at `scale`; drawn back at full size, smooth scaling blurs them."""
+        image = QImage(max(1, round(self.width() * scale)), max(1, round(self.height() * scale)),
+                       QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        font = QFont(self._font)
+        font.setPixelSize(max(1, round(self._font.pixelSize() * scale)))
+        painter = QPainter(image)
+        painter.setFont(font)
+        painter.setPen(QColor(0, 0, 0, CAPTION_SHADOW_ALPHA))
+        x, y, width, height = self._text_rect(image.width(), image.height())
+        painter.drawText(QRectF(x, y, width, height), self._alignment(), self._text)
+        painter.end()
+        return image
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        offset = self._blur / 2
+        painter.drawImage(QRectF(offset, offset, self.width(), self.height()), self._shadow)
+        painter.setFont(self._font)
+        painter.setPen(QColor("#ffffff"))
+        x, y, width, height = self._text_rect(self.width(), self.height())
+        painter.drawText(QRectF(x, y, width, height), self._alignment(), self._text)
 
 
 class VideoSurface(QWidget):
@@ -404,6 +503,7 @@ class WallView(QWidget):
         self._focused_tile: _Tile | None = None
         self._selected_camera: Camera | None = None
         self._caption: _Caption | None = None
+        self._camera_caption: _Caption | None = None
         self._pending_starts: list[_Tile] = []
         self._start_timer = QTimer(self)
         self._start_timer.setSingleShot(True)
@@ -478,10 +578,19 @@ class WallView(QWidget):
             tile.view.set_selected(tile.view.camera == camera)
 
     def show_caption(self, text: str) -> None:
+        """The site name, huge in the middle."""
+        if self._camera_caption is not None:
+            self._camera_caption.hide()   # an older camera name would read as part of the new site
         if self._caption is None:
-            self._caption = _Caption()
-            self.destroyed.connect(self._caption.deleteLater)
-        self._caption.flash(text, self.mapToGlobal(self.rect().center()))
+            self._caption = _Caption(self.window())
+        self._caption.flash(text, QRect(self.mapToGlobal(self.rect().topLeft()), self.size()))
+
+    def show_camera_caption(self, text: str) -> None:
+        """The camera name, small at the top."""
+        if self._camera_caption is None:
+            self._camera_caption = _Caption(self.window(), CAMERA_CAPTION_WIDTH_SHARE,
+                                            CAMERA_CAPTION_HEIGHT_SHARE, CAMERA_CAPTION_TOP_SHARE)
+        self._camera_caption.flash(text, QRect(self.mapToGlobal(self.rect().topLeft()), self.size()))
 
     @property
     def allocated_player_count(self) -> int:
