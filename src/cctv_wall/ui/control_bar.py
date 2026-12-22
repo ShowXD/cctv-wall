@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Callable, Sequence
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QActionGroup, QColor, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QMenu, QSpinBox, QStyle,
                                QToolButton, QWidget)
@@ -17,7 +17,10 @@ from cctv_wall.ui.theme import painted_icon
 # character renders tiny in Segoe UI.
 ICON_COLOUR = QColor("#7f93ab")
 ICON_SIZE = 36
-TITLE_MAX_WIDTH = 220   # a long site name is cut here; the tooltip has it whole
+TITLE_MIN_WIDTH = 120   # the site name shrinks to this and scrolls; the tooltip has it whole
+MARQUEE_TICK_MS = 30
+MARQUEE_PAUSE_TICKS = 60   # rest at the start of the name before each pass (1.8 s)
+MARQUEE_GAP_PX = 48
 
 
 class _ClickableLabel(QLabel):
@@ -29,6 +32,71 @@ class _ClickableLabel(QLabel):
         if event.button() == Qt.MouseButton.LeftButton:
             self._on_click()
         super().mousePressEvent(event)
+
+
+class _MarqueeLabel(_ClickableLabel):
+    """Scrolls a name too long for its room; a name that fits stands still."""
+
+    def __init__(self, on_click: Callable[[], None]) -> None:
+        super().__init__(on_click)
+        self._offset = 0
+        self._pause = MARQUEE_PAUSE_TICKS
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+
+    def minimumSizeHint(self) -> QSize:
+        # QLabel's own minimum is the whole text, which pushed the bar's buttons over each other.
+        return QSize(TITLE_MIN_WIDTH, super().minimumSizeHint().height())
+
+    @property
+    def overflows(self) -> bool:
+        return self.fontMetrics().horizontalAdvance(self.text()) > self.contentsRect().width()
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self._restart()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._restart()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._restart()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self._timer.stop()
+
+    def _restart(self) -> None:
+        self._offset, self._pause = 0, MARQUEE_PAUSE_TICKS
+        if self.overflows and self.isVisible():
+            self._timer.start(MARQUEE_TICK_MS)
+        else:
+            self._timer.stop()
+        self.update()
+
+    def _tick(self) -> None:
+        if self._pause:
+            self._pause -= 1
+            return
+        self._offset += 1
+        if self._offset >= self.fontMetrics().horizontalAdvance(self.text()) + MARQUEE_GAP_PX:
+            self._offset, self._pause = 0, MARQUEE_PAUSE_TICKS
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        if not self.overflows:
+            super().paintEvent(event)
+            return
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        rect = self.contentsRect()
+        painter.setClipRect(rect)
+        span = self.fontMetrics().horizontalAdvance(self.text()) + MARQUEE_GAP_PX
+        flags = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        for start in (-self._offset, span - self._offset):   # the second copy wraps the loop
+            painter.drawText(rect.translated(start, 0).adjusted(0, 0, span, 0), flags, self.text())
 
 
 def _outline(painter: QPainter) -> None:
@@ -80,7 +148,7 @@ class ControlBar(QFrame):
                  on_fill: Callable[[], None], on_strict_sync: Callable[[bool], None],
                  on_ai_panel: Callable[[], None], on_stats: Callable[[bool], None],
                  on_stats_corner: Callable[[str], None], on_reset_layout: Callable[[], None],
-                 on_reload: Callable[[], None], on_logs: Callable[[], None]) -> None:
+                 on_logs: Callable[[], None]) -> None:
         super().__init__()
         self._translator = translator
         self.setObjectName("controlBar")
@@ -92,16 +160,16 @@ class ControlBar(QFrame):
         # Several sites on the wall fold into "first site … (n sites)"; a click unfolds them.
         self._site_names: tuple[str, ...] = ()
         self._title_expanded = False
-        self._site_title = _ClickableLabel(self._toggle_title)
+        self._site_title = _MarqueeLabel(self._toggle_title)
         self._site_title.setObjectName("siteTitle")
-        box.addWidget(self._site_title)
+        box.addWidget(self._site_title, 1)
         self._live_badge = QLabel()
         self._live_badge.setObjectName("liveBadge")
         box.addWidget(self._live_badge)
         self._resource_status = QLabel()
         self._resource_status.setObjectName("resourceStatus")
         box.addWidget(self._resource_status)
-        box.addStretch(1)
+        box.addStretch(0)
         box.addWidget(self._button("‹", translator.t("previous"), on_previous_page, "pageControl"))
         self._page_label = QLabel()
         self._page_label.setObjectName("pageLabel")
@@ -109,8 +177,10 @@ class ControlBar(QFrame):
         box.addWidget(self._page_label)
         box.addWidget(self._button("›", translator.t("next"), on_next_page, "pageControl"))
         box.addWidget(self._tiles_box(workspace.tiles_per_page, on_tiles_changed))
-        box.addWidget(self._language_box(on_language))
-        box.addWidget(self._theme_button(workspace.theme, menu_parent, on_theme))
+        self._language = self._language_box(on_language)
+        box.addWidget(self._language)
+        self._theme = self._theme_button(workspace.theme, menu_parent, on_theme)
+        box.addWidget(self._theme)
         self._fill_button = self._icon_button(painted_icon(ICON_SIZE, _draw_fill),
                                               translator.t("maximize"), on_fill)
         box.addWidget(self._fill_button)
@@ -126,12 +196,83 @@ class ControlBar(QFrame):
         box.addWidget(self._ai_button)
         self._stats_button = self._stats_menu_button(workspace, menu_parent, on_stats, on_stats_corner)
         box.addWidget(self._stats_button)
-        box.addWidget(self._icon_button(painted_icon(ICON_SIZE, _draw_layout),
-                                        translator.t("reset_layout_tip"), on_reset_layout))
-        box.addWidget(self._icon_button(QStyle.StandardPixmap.SP_BrowserReload,
-                                        translator.t("reload_tip"), on_reload))
-        box.addWidget(self._icon_button(QStyle.StandardPixmap.SP_FileDialogDetailedView,
-                                        translator.t("logs"), on_logs))
+        reset_button = self._icon_button(painted_icon(ICON_SIZE, _draw_layout),
+                                         translator.t("reset_layout_tip"), on_reset_layout)
+        box.addWidget(reset_button)
+        logs_button = self._icon_button(QStyle.StandardPixmap.SP_FileDialogDetailedView,
+                                        translator.t("logs"), on_logs)
+        box.addWidget(logs_button)
+        # Too narrow a window folds buttons into ⋯, least needed first; the menu offers them all.
+        self._foldable = (logs_button, reset_button, self._theme, self._language,
+                          self._stats_button, self._sync_button, self._fill_button)
+        # Menu entries need short names; the buttons' tooltips are whole sentences.
+        self._menu_labels = {logs_button: translator.t("logs"),
+                             reset_button: translator.t("reset_layout_short"),
+                             self._stats_button: translator.t("stats_short"),
+                             self._sync_button: translator.t("sync_short"),
+                             self._fill_button: translator.t("fill_short")}
+        self._overflow_button = QToolButton()
+        self._overflow_button.setObjectName("compactAction")
+        self._overflow_button.setText("⋯")
+        self._overflow_button.setToolTip(translator.t("more_actions"))
+        self._overflow_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._overflow_menu = QMenu(menu_parent)   # parented to the window, as in _theme_button
+        self._overflow_button.destroyed.connect(self._overflow_menu.deleteLater)
+        self._overflow_menu.aboutToShow.connect(self._fill_overflow_menu)
+        self._overflow_button.setMenu(self._overflow_menu)
+        self._overflow_button.hide()
+        box.addWidget(self._overflow_button)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit()
+
+    def _required_width(self) -> int:
+        box = self.layout()
+        margins = box.contentsMargins()
+        widths = [TITLE_MIN_WIDTH if item.widget() is self._site_title else item.widget().sizeHint().width()
+                  for item in (box.itemAt(i) for i in range(box.count()))
+                  if item.widget() is not None and not item.widget().isHidden()]
+        return margins.left() + margins.right() + sum(widths) + box.spacing() * (len(widths) - 1)
+
+    def _fit(self) -> None:
+        """Hide the usage text, then fold buttons into ⋯, until the bar fits its width."""
+        self._resource_status.show()
+        for widget in self._foldable:
+            widget.show()
+        self._overflow_button.hide()
+        if self._required_width() <= self.width():
+            return
+        self._resource_status.hide()
+        for widget in self._foldable:
+            if self._required_width() <= self.width():
+                return
+            widget.hide()
+            self._overflow_button.show()
+
+    def _fill_overflow_menu(self) -> None:
+        """The folded buttons, in bar order, as menu entries that press them."""
+        menu = self._overflow_menu
+        menu.clear()
+        t = self._translator.t
+        for widget in reversed(self._foldable):
+            if not widget.isHidden():
+                continue
+            if widget is self._language:
+                languages = menu.addMenu(t("language"))
+                for index in range(widget.count()):
+                    action = languages.addAction(widget.itemText(index))
+                    action.setCheckable(True)
+                    action.setChecked(index == widget.currentIndex())
+                    action.triggered.connect(lambda _checked=False, i=index: widget.activated.emit(i))
+            elif widget is self._theme:
+                widget.menu().setTitle(t("appearance"))
+                menu.addMenu(widget.menu())
+            else:
+                action = menu.addAction(self._menu_labels[widget])
+                action.setCheckable(widget.isCheckable())
+                action.setChecked(widget.isChecked())
+                action.triggered.connect(lambda _checked=False, button=widget: button.click())
 
     @staticmethod
     def _button(text: str, tooltip: str, action: Callable[..., None],
@@ -215,6 +356,7 @@ class ControlBar(QFrame):
             self._render_title()
         self._live_badge.setText(self._translator.t("live", live=live, total=visible))
         self._page_label.setText(self._translator.t("page", current=page + 1, total=pages))
+        self._fit()   # the texts above change width
 
     def _toggle_title(self) -> None:
         if len(self._site_names) > 1:
@@ -227,8 +369,7 @@ class ControlBar(QFrame):
         self._site_title.setToolTip(full)
         if len(names) < 2:
             self._site_title.unsetCursor()
-            self._site_title.setText(self._site_title.fontMetrics().elidedText(
-                full, Qt.TextElideMode.ElideRight, TITLE_MAX_WIDTH))
+            self._site_title.setText(full)
             return
         self._site_title.setCursor(Qt.CursorShape.PointingHandCursor)
         if self._title_expanded:
@@ -253,6 +394,7 @@ class ControlBar(QFrame):
         else:
             tip = self._translator.t("players_tip", players=players)
         self._resource_status.setToolTip(tip)
+        self._fit()
 
     def set_filled(self, filled: bool) -> None:
         self._fill_button.setToolTip(self._translator.t("restore_window" if filled else "maximize"))
@@ -296,6 +438,7 @@ class ControlBar(QFrame):
 
     def set_ai_available(self, available: bool) -> None:
         self._ai_button.setVisible(available)
+        self._fit()
 
     @property
     def ai_panel_wanted(self) -> bool:

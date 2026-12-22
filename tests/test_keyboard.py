@@ -61,6 +61,17 @@ class TestKeyboardNavigation:
         assert window._active_site_name == "A" and _host(window._focused_camera) == "10.0.0.1"
         window.shutdown(persist=False)
 
+    def test_reconnect_redoes_the_whole_page_or_only_the_enlarged_camera(self):
+        window = _window()
+        calls: list = []
+        window._show_current_page = lambda: calls.append("page")
+        window._wall.reconnect_camera = lambda camera: calls.append(_host(camera))
+        window._reconnect()
+        window._toggle_camera_focus(window._wall.cameras[2])
+        window._reconnect()
+        assert calls == ["page", "10.0.0.3"]
+        window.shutdown(persist=False)
+
     def test_tab_on_the_grid_switches_site_without_enlarging(self):
         window = _window()
         _press(window, Qt.Key.Key_Tab)

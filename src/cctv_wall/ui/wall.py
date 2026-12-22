@@ -455,15 +455,6 @@ class WallView(QWidget):
         return sum(tile.player is not None and tile.player.state() == PlaybackState.PLAYING
                    for tile in displayed)
 
-    def video_surface_size(self) -> tuple[int, int] | None:
-        """Size of one video area on an even grid. None when no tile is shown, or when the operator
-        sized the tiles themselves: tiles of different sizes have no one size to fit the window to,
-        and the window the operator left them in is the one to keep."""
-        if not self._tiles or self._focused_tile is not None or self._shape in self._layouts:
-            return None
-        surface = self._tiles[0].view.surface
-        return surface.width(), surface.height()
-
     @property
     def tile_count(self) -> int:
         return len(self._tiles)
@@ -517,7 +508,7 @@ class WallView(QWidget):
             self._lines.append(line)
             for camera in visible[row * columns:(row + 1) * columns]:
                 tile = _Tile(VideoTile(camera, self._translator, self._on_focus,
-                                       self._on_stream_change, self._retry_camera,
+                                       self._on_stream_change, self.reconnect_camera,
                                        self._ask_focus_saving),
                              camera.label)
                 self._tiles.append(tile)
@@ -756,7 +747,7 @@ class WallView(QWidget):
         self._start(tile)
         return True
 
-    def _retry_camera(self, camera: Camera) -> None:
+    def reconnect_camera(self, camera: Camera) -> None:
         """Operator asked for this one tile now; the backoff schedule starts over."""
         tile = next((t for t in self._tiles if t.view.camera == camera), None)
         if tile is None or tile in self._pending_starts:
