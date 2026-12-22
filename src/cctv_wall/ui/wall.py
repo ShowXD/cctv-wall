@@ -455,15 +455,6 @@ class WallView(QWidget):
         return sum(tile.player is not None and tile.player.state() == PlaybackState.PLAYING
                    for tile in displayed)
 
-    def video_surface_size(self) -> tuple[int, int] | None:
-        """Size of one video area on an even grid. None when no tile is shown, or when the operator
-        sized the tiles themselves: tiles of different sizes have no one size to fit the window to,
-        and the window the operator left them in is the one to keep."""
-        if not self._tiles or self._focused_tile is not None or self._shape in self._layouts:
-            return None
-        surface = self._tiles[0].view.surface
-        return surface.width(), surface.height()
-
     @property
     def tile_count(self) -> int:
         return len(self._tiles)

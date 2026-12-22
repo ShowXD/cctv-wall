@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-12-22（#26 地點清單縣市分組與搜尋）
+> 最後更新：2026-12-22（#24～#26 已合併 main；#27～#29 在各自分支）
 
 ---
 
@@ -39,7 +39,7 @@ uv run build cctv-wall         # 打包（一律 onefile）
 
 ---
 
-## 2026-12-22：#26 地點清單縣市分組與搜尋（分支 `feature/site-grouping`）
+## 2026-12-22：#26 地點清單縣市分組與搜尋（分支 `feature/site-grouping`，PR 合併 main）
 
 - 分組只看名稱，設定檔格式不變：`navigation.site_group()` 取第一個 `－`／`-` 前的文字，`grouped_sites()` 只在
   同一前綴有兩個以上地點時成組（單獨一個不成組），組的位置是它第一個地點的位置。組內地點只顯示「區」，提示仍是全名。
@@ -53,6 +53,24 @@ uv run build cctv-wall         # 打包（一律 onefile）
 - 實機（使用者 23 個「台中市－XX區」）：全部收在「台中市」下；搜尋「大肚」留下大肚區與名稱含大肚的其他區攝影機。
   側欄 160 px 時第三層攝影機名稱很短（滑鼠提示有全名）。
 - 檢查：pytest 新增 `TestSiteGroups` 4 項，全部通過。
+
+---
+
+## 2026-12-22：#25 地點清單滑鼠提示完整名稱（分支 `fix/site-tooltip`，PR 合併 main）
+
+- 地點列的提示原本只有「已設定 N 支攝影機」，改為「地點名稱＋換行＋台數」；攝影機列本來就提示 `camera.label`。
+- 檢查：pytest 新增 1 項（test_widgets 14 passed）；實機送 `QHelpEvent` 確認兩種列的 `QToolTip` 都顯示完整名稱。
+
+---
+
+## 2026-12-22：#24 開啟時的視窗大小（分支 `fix/window-size`，PR 合併 main）
+
+- 移除開啟時把每格調成 16:9 的 `_fit_to_video`／
+  `layout.fit_window_to_video`／`WallView.video_surface_size`。3×2 的格子會因此拉成約 2.5:1，且關閉時存下，
+  每次開都扁。改為 `layout.window_geometry()`：紀錄比 `MAX_WINDOW_ASPECT`（2.0）扁、大於螢幕可用範圍，
+  或中心點不在任何螢幕上（`QGuiApplication.screenAt`）時，以可用範圍的 80% 置中開啟。
+  檢查：pytest 282 passed；實機建 `MainWindow`（1920×1032）：1586×632 → 1536×826 置中，1280×800 照舊，
+  位置在 -9000 → 置中。
 
 ---
 
