@@ -80,7 +80,7 @@ class ControlBar(QFrame):
                  on_fill: Callable[[], None], on_strict_sync: Callable[[bool], None],
                  on_ai_panel: Callable[[], None], on_stats: Callable[[bool], None],
                  on_stats_corner: Callable[[str], None], on_reset_layout: Callable[[], None],
-                 on_reload: Callable[[], None], on_logs: Callable[[], None]) -> None:
+                 on_logs: Callable[[], None]) -> None:
         super().__init__()
         self._translator = translator
         self.setObjectName("controlBar")
@@ -128,8 +128,6 @@ class ControlBar(QFrame):
         box.addWidget(self._stats_button)
         box.addWidget(self._icon_button(painted_icon(ICON_SIZE, _draw_layout),
                                         translator.t("reset_layout_tip"), on_reset_layout))
-        box.addWidget(self._icon_button(QStyle.StandardPixmap.SP_BrowserReload,
-                                        translator.t("reload_tip"), on_reload))
         box.addWidget(self._icon_button(QStyle.StandardPixmap.SP_FileDialogDetailedView,
                                         translator.t("logs"), on_logs))
 

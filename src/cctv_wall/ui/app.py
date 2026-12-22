@@ -116,7 +116,8 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("PgDown"), self, activated=self._next_page)
         QShortcut(QKeySequence("Ctrl+PgUp"), self, activated=lambda: self._step_site(-1))
         QShortcut(QKeySequence("Ctrl+PgDown"), self, activated=lambda: self._step_site(1))
-        QShortcut(QKeySequence("F5"), self, activated=self._show_current_page)
+        QShortcut(QKeySequence("F5"), self, activated=self._reconnect)
+        QShortcut(QKeySequence("Ctrl+R"), self, activated=self._reconnect)
         # A filter rather than shortcuts: Tab is taken by focus traversal before any shortcut.
         QApplication.instance().installEventFilter(self)
 
@@ -259,7 +260,6 @@ class MainWindow(QMainWindow):
             on_ai_panel=self._on_ai_panel_toggled,
             on_stats=self._on_stats_toggled, on_stats_corner=self._on_stats_corner,
             on_reset_layout=self._reset_layout,
-            on_reload=self._show_current_page,
             on_logs=self._show_logs)
         layout_box.addWidget(self._control_bar)
         self._wall = WallView(self._factory, self._workspace.tiles_per_page, self._translator,
@@ -388,6 +388,13 @@ class MainWindow(QMainWindow):
         self._navigation.set_workspace(self._workspace)
         self._page = 0
         self._show_current_page()
+
+    def _reconnect(self) -> None:
+        """F5 / Ctrl+R: every tile on the page, or only the enlarged one."""
+        if self._focused_camera is not None:
+            self._wall.reconnect_camera(self._focused_camera)
+        else:
+            self._show_current_page()
 
     def _show_current_page(self) -> None:
         self._use_backend(self._workspace.strict_sync, self._needs_frame_timestamps)
