@@ -72,6 +72,18 @@ class TestKeyboardNavigation:
         assert calls == ["page", "10.0.0.3"]
         window.shutdown(persist=False)
 
+    def test_every_site_change_drops_the_site_name_but_opening_does_not(self):
+        window = _window()
+        shown: list[str] = []
+        window._wall.show_caption = shown.append
+        window._reconnect()                                    # same site again: no caption
+        _press(window, Qt.Key.Key_Tab)                         # grid: next site
+        window._on_site_selected("B")                          # a click in the side list
+        window._toggle_camera_focus(window._wall.cameras[0])
+        _press(window, Qt.Key.Key_Tab)                         # enlarged: once, not twice
+        assert shown == ["Empty", "B", "A"]
+        window.shutdown(persist=False)
+
     def test_tab_on_the_grid_switches_site_without_enlarging(self):
         window = _window()
         _press(window, Qt.Key.Key_Tab)

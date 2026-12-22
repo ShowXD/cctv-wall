@@ -39,8 +39,6 @@ QComboBox#languageBox { min-width: 100px; }
 QFrame#videoTile { background: #090d14; border: 1px solid #263449; border-radius: 5px; }
 QFrame#videoTile:hover { border-color: #4a91c7; }
 QFrame#videoTile[selected='true'] { border: 2px solid #f0b429; }
-QLabel#siteCaption { color: #ffffff; background: #10151f; border: 1px solid #4a91c7; border-radius: 8px;
-                     padding: 14px 28px; font-size: 20pt; font-weight: 600; }
 QWidget#videoSurface, QWidget#focusedSurface { background: #030508; }
 QLabel#tileNotice { color: #f3c977; background: #2a2114; padding: 8px 10px; font-size: 10pt; }
 QLabel#tileNotice[level='error'] { color: #ff9d9d; background: #321b21; }
@@ -130,8 +128,6 @@ QComboBox#languageBox { min-width: 100px; }
 QFrame#videoTile { background: #ffffff; border: 1px solid #bdcad9; border-radius: 5px; }
 QFrame#videoTile:hover { border-color: #3c85bd; }
 QFrame#videoTile[selected='true'] { border: 2px solid #d48806; }
-QLabel#siteCaption { color: #172235; background: #ffffff; border: 1px solid #3c85bd; border-radius: 8px;
-                     padding: 14px 28px; font-size: 20pt; font-weight: 600; }
 QWidget#videoSurface, QWidget#focusedSurface { background: #030508; }
 QLabel#tileNotice { color: #a33333; background: #fff0f0; padding: 8px 10px; font-size: 10pt; }
 QLabel#tileNotice[level='error'] { color: #a33333; background: #fff0f0; }

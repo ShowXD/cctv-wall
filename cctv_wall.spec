@@ -15,6 +15,7 @@ from pathlib import Path
 APP_NAME = "CCTVWall"
 PROJECT_ROOT = Path(SPECPATH)
 APP_ICON = PROJECT_ROOT / "src" / "cctv_wall" / "icon.ico"   # the exe's icon and, at run time, the windows'
+FONTS_DIR = PROJECT_ROOT / "src" / "cctv_wall" / "fonts"   # the site-title font and its licence
 BUNDLE_SUBDIRECTORY = "vlc"          # must match cctv_wall.vlc_runtime
 GSTREAMER_SUBDIRECTORY = "gstreamer"  # must match cctv_wall.gst_sync
 # gstreamer_libs' plugins already arrive with the runtime tree, and gtk4 sinks are
@@ -151,7 +152,8 @@ analysis = Analysis(
     [str(PROJECT_ROOT / "src" / "cctv_wall" / "__main__.py")],
     pathex=[str(PROJECT_ROOT / "src")],
     binaries=vlc_binaries + gstreamer_binaries,
-    datas=vlc_datas + gstreamer_datas + [(str(APP_ICON), "cctv_wall")],
+    datas=vlc_datas + gstreamer_datas + [(str(APP_ICON), "cctv_wall")]
+    + [(str(f), "cctv_wall/fonts") for f in FONTS_DIR.iterdir()],
     # `gi` is copied as data (see excludes), so its stdlib imports are not scanned.
     hiddenimports=["vlc", "pkgutil", "optparse", "asyncio"],
     hookspath=[],

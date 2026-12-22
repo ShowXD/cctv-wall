@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-12-22（#24～#29 已合併 main）
+> 最後更新：2026-12-22（#24～#29 已合併 main；#36 在 `feature/site-title-drop`）
 
 ---
 
@@ -36,6 +36,22 @@ uv run build cctv-wall         # 打包（一律 onefile）
 | `--check` | 開發環境回報 `strict sync : available` |
 
 **exe 比先前記錄的 186 MB 大了約 36 MB，這是刻意的**——見陷阱 3。
+
+---
+
+## 2026-12-22：#36 切換地點的巨型地名字幕（分支 `feature/site-title-drop`）
+
+- 使用者要的是電影式區域標題：純白、極粗黑體、寬約 80～95%、置中；無底板／漸層／外框／陰影；硬切出現、
+  不打字不彈跳，停 2～3 秒後快速消失。選定：每次切換地點都出現、停 2.5 秒、0.2 秒淡出、打包 Noto Sans TC Black。
+- 觸發點在 `MainWindow._on_site_selected`（同地點會提前 return，所以重新連線同地點不顯示；開啟程式不經過它）。
+  `_tab_site` 原本自己呼叫 `show_caption`，已移除以免顯示兩次。
+- `wall._Caption`：VLC 原生視窗會蓋過 Qt 子元件，所以字幕是獨立的透明頂層視窗（`Qt.Tool`、無框、不搶焦點、
+  滑鼠穿透），擁有者為主視窗，每次依影像牆的螢幕座標設定位置。字級以 100 px 量測後用 `caption_pixel_size`
+  依寬 88%、高 45% 取較小比例縮放。theme 中舊的 `QLabel#siteCaption` 樣式已移除。
+- 字型：`src/cctv_wall/fonts/NotoSansTC-VF.ttf`（可變字型，11,942,912 bytes，weight 900 實測可正確渲染）＋
+  `OFL.txt`（SIL OFL 1.1）。載入失敗時記 warning 並改用 Microsoft JhengHei。`cctv_wall.spec` 把整個 fonts/
+  放進 bundle 的 `cctv_wall/fonts`；測試建置的 exe 為 234,492,012 bytes，已以 `CArchiveReader` 確認兩個檔案在包內。
+- 檢查：pytest 294 passed、`--dry-run` 0；實機（VLC 兩地點）截圖：約 0.12 秒已整段出現、1.6 秒仍在、3.1 秒消失。
 
 ---
 

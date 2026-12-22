@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Thread
 from typing import Callable, Sequence
 
-from PySide6.QtCore import QPoint, QPropertyAnimation, QTimer, Qt
-from PySide6.QtGui import QAction, QContextMenuEvent, QMouseEvent
+from PySide6.QtCore import QPropertyAnimation, QRect, QTimer, Qt
+from PySide6.QtGui import (QAction, QColor, QContextMenuEvent, QFont, QFontDatabase, QFontMetrics,
+                           QMouseEvent, QPainter)
 from PySide6.QtWidgets import (QFrame, QInputDialog, QLabel, QMenu, QSizePolicy, QSplitter,
                                QVBoxLayout, QWidget)
 
@@ -26,8 +28,14 @@ PLAYBACK_CONFIRMATION_INTERVAL_MS = 250
 # camera stuck connecting does not keep a 250 ms timer running for the whole session.
 PLAYBACK_CONFIRMATION_TICKS = 120
 AI_FLASH_MS = 1000
-CAPTION_HOLD_MS = 900
-CAPTION_FADE_MS = 1200
+# The site name dropped over the wall on a site change: huge, pure white, cut in at once,
+# held still while the video keeps moving, then gone quickly.
+CAPTION_HOLD_MS = 2500
+CAPTION_FADE_MS = 200
+CAPTION_WIDTH_SHARE = 0.88    # of the wall's width
+CAPTION_HEIGHT_SHARE = 0.45   # a short name must not grow taller than this
+CAPTION_FONT_FILE = Path(__file__).resolve().parents[1] / "fonts" / "NotoSansTC-VF.ttf"
+CAPTION_FALLBACK_FAMILY = "Microsoft JhengHei"
 STATS_INTERVAL_MS = 1000
 STATE_EXPLANATION_KEYS = {
     PlaybackState.OPENING: "connection_waiting",
@@ -105,15 +113,47 @@ class _AiLine(QLabel):
         self.setStyleSheet(f"border-left: 4px solid {self._colour};")
 
 
-class _Caption(QLabel):
-    """A name flashed over the wall. Its own tool-tip window: a Qt child would sit under the
-    native video windows and never be seen."""
+def caption_pixel_size(advance: int, height: int, reference: int, area_width: int,
+                       area_height: int) -> int:
+    """Pixel size that makes a name measured at `reference` px fill the wall's width share,
+    unless that would make it taller than the height share."""
+    if advance <= 0 or height <= 0:
+        return reference
+    return max(1, int(reference * min(area_width * CAPTION_WIDTH_SHARE / advance,
+                                      area_height * CAPTION_HEIGHT_SHARE / height)))
 
-    def __init__(self) -> None:
-        super().__init__(None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
-        self.setObjectName("siteCaption")
+
+_caption_family: str | None = None
+
+
+def _caption_font_family() -> str:
+    """The bundled heavy face, so every PC shows the same; loaded once, on first use."""
+    global _caption_family
+    if _caption_family is None:
+        font_id = QFontDatabase.addApplicationFont(str(CAPTION_FONT_FILE))
+        families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+        if not families:
+            logger().warning("caption font %s could not be loaded", CAPTION_FONT_FILE)
+        _caption_family = families[0] if families else CAPTION_FALLBACK_FAMILY
+    return _caption_family
+
+
+class _Caption(QWidget):
+    """A site name dropped over the wall. Its own see-through window: a Qt child would sit
+    under the native video windows and never be seen. Only the letters are drawn — no plate,
+    outline, glow or shadow."""
+
+    def __init__(self, owner: QWidget) -> None:
+        # Tool, owned by the main window: above the wall without being above other programs.
+        super().__init__(owner, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.NoDropShadowWindowHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._text = ""
+        self._font = QFont(_caption_font_family())
+        self._font.setWeight(QFont.Weight.Black)
+        self._font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 96)   # set tight
         self._fade = QPropertyAnimation(self, b"windowOpacity", self)
         self._fade.setDuration(CAPTION_FADE_MS)
         self._fade.setStartValue(1.0)
@@ -123,14 +163,28 @@ class _Caption(QLabel):
         self._hold.setSingleShot(True)
         self._hold.timeout.connect(self._fade.start)
 
-    def flash(self, text: str, centre: QPoint) -> None:
+    def flash(self, text: str, area: QRect) -> None:
+        """Cut in over `area` (global coordinates) at full size and opacity: no build-up."""
         self._fade.stop()
-        self.setText(text)
-        self.adjustSize()
-        self.move(centre - self.rect().center())
+        self._text = text
+        reference = 100
+        self._font.setPixelSize(reference)
+        metrics = QFontMetrics(self._font)
+        self._font.setPixelSize(caption_pixel_size(metrics.horizontalAdvance(text), metrics.height(),
+                                                   reference, area.width(), area.height()))
+        self.setGeometry(area)
         self.setWindowOpacity(1.0)
         self.show()
+        self.raise_()
+        self.update()
         self._hold.start(CAPTION_HOLD_MS)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        painter.setFont(self._font)
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._text)
 
 
 class VideoSurface(QWidget):
@@ -479,9 +533,8 @@ class WallView(QWidget):
 
     def show_caption(self, text: str) -> None:
         if self._caption is None:
-            self._caption = _Caption()
-            self.destroyed.connect(self._caption.deleteLater)
-        self._caption.flash(text, self.mapToGlobal(self.rect().center()))
+            self._caption = _Caption(self.window())
+        self._caption.flash(text, QRect(self.mapToGlobal(self.rect().topLeft()), self.size()))
 
     @property
     def allocated_player_count(self) -> int:

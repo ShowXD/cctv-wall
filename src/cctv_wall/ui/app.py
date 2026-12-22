@@ -172,8 +172,8 @@ class MainWindow(QMainWindow):
         self._wall.select_camera(cameras[layout.grid_step(cameras.index(selected), len(cameras), step)])
 
     def _tab_site(self, step: int) -> None:
-        """Tab: the next site. Enlarged, it stays enlarged on that site's first camera and names
-        the site over the wall; sites without cameras are skipped."""
+        """Tab: the next site. Enlarged, it stays enlarged on that site's first camera; sites
+        without cameras are skipped."""
         if self._focused_camera is None:
             self._step_site(step)
             return
@@ -189,7 +189,6 @@ class MainWindow(QMainWindow):
         self._on_site_selected(site.name)
         self._navigation.set_workspace(self._workspace)
         self._toggle_camera_focus(self._cameras[0])
-        self._wall.show_caption(site.name)
 
     @property
     def _site(self) -> Site | None:
@@ -466,6 +465,7 @@ class MainWindow(QMainWindow):
         self._remember_site(site_name)
         self._page = 0
         self._show_current_page()
+        self._wall.show_caption(site_name)
 
     def _on_camera_selected(self, site_name: str, camera: Camera) -> None:
         """Jump to one camera: switch site, turn to its page, then enlarge it.
