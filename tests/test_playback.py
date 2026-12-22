@@ -52,6 +52,21 @@ class TestGrid:
             assert rows * columns >= count
 
 
+class TestGridStep:
+    """放大或選取時用方向鍵移動：4×4 格，索引 0–15。"""
+
+    @pytest.mark.parametrize("index,step,target", [
+        (5, -4, 1), (5, 4, 9), (5, -1, 4), (5, 1, 6),   # 上下左右
+        (3, 1, 4),                                       # 行尾接下一列開頭
+        (15, 1, 15), (0, -1, 0), (1, -4, 1),             # 頁邊停住
+    ])
+    def test_moves_on_a_full_page(self, index, step, target):
+        assert layout.grid_step(index, 16, step) == target
+
+    def test_down_into_the_empty_part_of_a_short_last_row_stays(self):
+        assert layout.grid_step(11, 14, 4) == 11
+
+
 class TestPaging:
     @pytest.mark.parametrize("total,per_page,expected", [
         (0, 4, 1), (4, 4, 1), (5, 4, 2),

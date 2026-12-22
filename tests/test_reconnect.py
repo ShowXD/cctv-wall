@@ -85,11 +85,19 @@ class TestFocusSaving:
         assert wall._saving_timer.isActive() and self._paused(wall) == [False, False, False]
         wall._pause_hidden()                      # the delay ran out
         assert self._paused(wall) == [True, False, True]
-        wall.focus_camera(cameras[0])             # watching another one resumes it at once
-        assert self._paused(wall) == [False, False, False]
+        wall.focus_camera(cameras[0])             # stepping to another: only it resumes
+        assert self._paused(wall) == [False, True, True]
         wall._pause_hidden()
         wall.restore_grid()
         assert self._paused(wall) == [False, False, False] and not wall._saving_timer.isActive()
+        wall.stop()
+
+    def test_restoring_the_grid_selects_the_camera_that_was_enlarged(self):
+        wall, cameras = self._wall()
+        wall.focus_camera(cameras[2])
+        wall.restore_grid()
+        assert wall.selected_camera == cameras[2]
+        assert [bool(tile.view.property("selected")) for tile in wall._tiles] == [False, False, True]
         wall.stop()
 
     def test_zero_never_pauses(self):

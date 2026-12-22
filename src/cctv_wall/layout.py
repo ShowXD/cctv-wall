@@ -18,6 +18,12 @@ def grid_shape(tile_count: int) -> tuple[int, int]:
     return (math.ceil(tile_count / columns), columns)
 
 
+def grid_step(index: int, count: int, step: int) -> int:
+    """方向鍵在本頁格子間移動：左右步長 ±1（行尾接下一列開頭），上下步長 ±欄數；超出本頁就停在原地。"""
+    target = index + step
+    return target if 0 <= target < count else index
+
+
 def fit_window_to_video(window: tuple[int, int], surface: tuple[int, int], grid: tuple[int, int],
                         minimum: tuple[int, int], limit: tuple[int, int]) -> tuple[int, int]:
     """讓每格影像剛好 16:9 的視窗大小 (寬, 高)。

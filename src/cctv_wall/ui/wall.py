@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from threading import Thread
 from typing import Callable, Sequence
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QPoint, QPropertyAnimation, QTimer, Qt
 from PySide6.QtGui import QAction, QContextMenuEvent, QMouseEvent
 from PySide6.QtWidgets import (QFrame, QInputDialog, QLabel, QMenu, QSizePolicy, QSplitter,
                                QVBoxLayout, QWidget)
@@ -26,6 +26,8 @@ PLAYBACK_CONFIRMATION_INTERVAL_MS = 250
 # camera stuck connecting does not keep a 250 ms timer running for the whole session.
 PLAYBACK_CONFIRMATION_TICKS = 120
 AI_FLASH_MS = 1000
+CAPTION_HOLD_MS = 900
+CAPTION_FADE_MS = 1200
 STATS_INTERVAL_MS = 1000
 STATE_EXPLANATION_KEYS = {
     PlaybackState.OPENING: "connection_waiting",
@@ -103,6 +105,34 @@ class _AiLine(QLabel):
         self.setStyleSheet(f"border-left: 4px solid {self._colour};")
 
 
+class _Caption(QLabel):
+    """A name flashed over the wall. Its own tool-tip window: a Qt child would sit under the
+    native video windows and never be seen."""
+
+    def __init__(self) -> None:
+        super().__init__(None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("siteCaption")
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._fade = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade.setDuration(CAPTION_FADE_MS)
+        self._fade.setStartValue(1.0)
+        self._fade.setEndValue(0.0)
+        self._fade.finished.connect(self.hide)
+        self._hold = QTimer(self)
+        self._hold.setSingleShot(True)
+        self._hold.timeout.connect(self._fade.start)
+
+    def flash(self, text: str, centre: QPoint) -> None:
+        self._fade.stop()
+        self.setText(text)
+        self.adjustSize()
+        self.move(centre - self.rect().center())
+        self.setWindowOpacity(1.0)
+        self.show()
+        self._hold.start(CAPTION_HOLD_MS)
+
+
 class VideoSurface(QWidget):
     """The native VLC target that forwards operator gestures to the Qt card."""
 
@@ -143,7 +173,7 @@ class VideoTile(QFrame):
         self.surface = VideoSurface(lambda: self._on_focus(self.camera), self._show_stream_menu)
         self.surface.setObjectName("videoSurface")
         card = QVBoxLayout(self)
-        card.setContentsMargins(1, 1, 1, 1)
+        card.setContentsMargins(2, 2, 2, 2)   # room for the 2 px selection border
         card.addWidget(self.surface, 1)
         # A native video surface paints over Qt siblings, so text lives in its own strip.
         # One line per kind of result the connection keeps (or a single line), in its order.
@@ -178,6 +208,12 @@ class VideoTile(QFrame):
 
     def set_playing(self) -> None:
         self._notice.hide()
+
+    def set_selected(self, selected: bool) -> None:
+        """The keyboard's place on the grid, drawn as the card's border."""
+        if bool(self.property("selected")) != selected:
+            self.setProperty("selected", selected)
+            self._refresh_style(self)
 
     def set_camera(self, camera: Camera) -> None:
         """Show an edited camera in this card; a renamed camera's old AI result no longer applies."""
@@ -366,11 +402,15 @@ class WallView(QWidget):
         self._on_stream_change = on_stream_change
         self._tiles: list[_Tile] = []
         self._focused_tile: _Tile | None = None
+        self._selected_camera: Camera | None = None
+        self._caption: _Caption | None = None
         self._pending_starts: list[_Tile] = []
         self._start_timer = QTimer(self)
         self._start_timer.setSingleShot(True)
         self._start_timer.timeout.connect(self._start_next)
         self._box = QVBoxLayout(self)
+        # Clicking a picture takes the keyboard off the site list, so the arrows move on the wall.
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self._box.setContentsMargins(6, 0, 6, 6)
         # One horizontal splitter per row inside a vertical one: the gaps between tiles drag.
         self._rows: _GridSplitter | None = None
@@ -429,6 +469,30 @@ class WallView(QWidget):
         return len(self._tiles)
 
     @property
+    def cameras(self) -> tuple[Camera, ...]:
+        """The cameras on this page, in grid order."""
+        return tuple(tile.view.camera for tile in self._tiles)
+
+    @property
+    def columns(self) -> int:
+        return layout.grid_shape(len(self._tiles))[1]
+
+    @property
+    def selected_camera(self) -> Camera | None:
+        return self._selected_camera
+
+    def select_camera(self, camera: Camera | None) -> None:
+        self._selected_camera = camera
+        for tile in self._tiles:
+            tile.view.set_selected(tile.view.camera == camera)
+
+    def show_caption(self, text: str) -> None:
+        if self._caption is None:
+            self._caption = _Caption()
+            self.destroyed.connect(self._caption.deleteLater)
+        self._caption.flash(text, self.mapToGlobal(self.rect().center()))
+
+    @property
     def allocated_player_count(self) -> int:
         """Players already created for the visible page; queued tiles are not connected yet."""
         return sum(tile.player is not None for tile in self._tiles)
@@ -436,6 +500,7 @@ class WallView(QWidget):
     def show_page(self, cameras: Sequence[Camera], page: int = 0) -> None:
         self.stop()
         self._clear_widgets()
+        self._selected_camera = None
         visible = cameras[layout.page_slice(page, self.tiles_per_page)]
         if not visible:
             self._show_hint(self._translator.t("no_cameras"), self._translator.t("add_camera_hint"))
@@ -476,13 +541,18 @@ class WallView(QWidget):
         target = next((tile for tile in self._tiles if tile.view.camera == camera), None)
         if target is None:
             return False
-        self._resume_paused()
+        if target is self._focused_tile:
+            return True
+        if self._focused_tile is not None and self._paused_tiles:
+            self._swap_paused(self._focused_tile, target)
+        else:
+            self._resume_paused()
+            self._arm_focus_saving()
         self._focused_tile = target
         for line in self._lines:
             line.setVisible(target.view.parent() is line)
             for index in range(line.count()):
                 line.widget(index).setVisible(line.widget(index) is target.view)
-        self._arm_focus_saving()
         return True
 
     def restore_grid(self) -> None:
@@ -491,6 +561,7 @@ class WallView(QWidget):
             return
         self._saving_timer.stop()
         self._resume_paused()
+        self.select_camera(self._focused_tile.view.camera)
         self._focused_tile = None
         for line in self._lines:
             line.show()
@@ -525,6 +596,16 @@ class WallView(QWidget):
             if tile.player is not None and tile in self._tiles:
                 tile.player.set_paused(False)
         self._paused_tiles = []
+
+    def _swap_paused(self, leaving: _Tile, target: _Tile) -> None:
+        """Stepping between enlarged cameras while the others are paused: only the new one plays."""
+        if target in self._paused_tiles:
+            self._paused_tiles.remove(target)
+            if target.player is not None:
+                target.player.set_paused(False)
+        if leaving.player is not None:
+            leaving.player.set_paused(True)
+            self._paused_tiles.append(leaving)
 
     def _ask_focus_saving(self) -> None:
         t = self._translator.t

@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-12-22（#18 靜默重連、#19 地點清單右鍵不切換）
+> 最後更新：2026-12-22（#18 靜默重連、#19 地點清單右鍵不切換、#20 鍵盤瀏覽影像牆）
 
 ---
 
@@ -39,6 +39,19 @@ uv run build cctv-wall         # 打包（一律 onefile）
 
 ---
 
+## 2026-12-22：#20 鍵盤瀏覽影像牆（分支 `feature/keyboard-navigation`，PR 合併 main）
+
+- 按鍵由 `MainWindow.eventFilter`（裝在 QApplication 上）處理，不用 QShortcut：Tab 會先被 Qt 的焦點切換吃掉。
+  焦點在 `KEYBOARD_INPUTS`（清單、下拉、數字框、文字框）時不攔截；`WallView` 設為 ClickFocus，點影像即把焦點從側欄拿走。
+- 移動規則是 `layout.grid_step()`（左右 ±1、上下 ±欄數、出界不動），欄數取本頁實際格數的 `grid_shape`。
+- 放大時換台走 `WallView.focus_camera()`；若其他畫面已因省電暫停，`_swap_paused()` 只恢復新目標、暫停剛離開的那台
+  （原本是全部恢復再重新計時）。從側欄點另一台仍是先還原格子再放大，行為不變。
+- 地點字幕 `_Caption` 是獨立的 ToolTip 視窗：Qt 子元件會被原生 VLC 視窗蓋住。選取外框為 `videoTile[selected='true']`，
+  畫格內距 1→2 px 以容納 2 px 外框。
+- 檢查：pytest 278 passed、`--dry-run` 0。**未在實機目測**字幕位置／淡出與外框，也未在遠端桌面測試 ToolTip 視窗。
+
+---
+
 ## 2026-12-22：#18 靜默重連（分支 `fix/silent-reconnect`，PR 合併 main）
 
 - `_Tile.had_picture` 記錄這次連線是否有過畫面；
@@ -51,7 +64,6 @@ uv run build cctv-wall         # 打包（一律 onefile）
   無法以參數避免。曾做過「學習連線壽命、到期前在同一格下層先開新連線、出畫面後換手」：截圖量測換手本身不黑，
   但學習期與換頁後仍會黑，使用者實看仍覺得閃，且複雜度不成比例，已整段移除。不要再以同樣方式重做。
   檢查：pytest 268 passed、`--dry-run` 0；實機 log（16 台）中斷後約 5 秒恢復 playing，未目測紅色提示。
-- #20（`feature/keyboard-navigation`）在各自分支。
 
 ---
 

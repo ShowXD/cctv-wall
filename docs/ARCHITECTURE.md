@@ -49,6 +49,7 @@ tests/
   test_resources.py    CPU 用量換算
   test_i18n.py         翻譯目錄守門：兩語言鍵對齊、無死鍵、佔位符一致
   test_reconnect.py    斷線重連的退避節奏、AI 結果條不重複套用樣式（offscreen Qt）
+  test_keyboard.py     主視窗鍵盤瀏覽：方向鍵選取／切換放大、Enter、Tab 切地點（offscreen Qt）
   test_widgets.py      AI 對話框橫排的種類不被截斷（offscreen Qt）
   test_sync.py         GStreamer 管線元件與凍結環境的 PATH 行為
   test_build.py        發行名稱清理與建置流程
