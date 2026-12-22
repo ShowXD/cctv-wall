@@ -259,3 +259,39 @@ class TestSitePicking:
             QTest.mouseClick(tree.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, point)
             navigation._show_context_menu(point)
         assert picks[-1] == (("A", 0), ("B", 1))
+
+
+class TestControlBar:
+    def _bar(self, width: int):
+        from cctv_wall.ui.control_bar import ControlBar
+        _app()
+        window = QWidget()
+        callbacks = {name: (lambda *_args: None) for name in (
+            "on_toggle_sidebar", "on_previous_page", "on_next_page", "on_tiles_changed", "on_language",
+            "on_theme", "on_fill", "on_strict_sync", "on_ai_panel", "on_stats", "on_stats_corner",
+            "on_reset_layout", "on_logs")}
+        bar = ControlBar(Translator("en"), Workspace.from_raw({}), window, **callbacks)
+        bar.show_status(["A site name far too long to fit in a narrow bar"], 1, 4, 0, 1)
+        # A child, as in the window: a top-level bar would be held at its layout's minimum width.
+        bar.setParent(window)
+        window.resize(1800, 100)
+        window.show()   # a hidden widget gets its resize event only when shown
+        bar.resize(width, 56)
+        return window, bar
+
+    def test_a_wide_bar_shows_everything(self):
+        _window, bar = self._bar(1600)
+        assert not any(widget.isHidden() for widget in bar._foldable)
+        assert bar._overflow_button.isHidden() and not bar._resource_status.isHidden()
+
+    def test_a_narrow_bar_folds_the_least_needed_buttons_into_the_menu(self):
+        # 視窗窄時按鈕不能疊在一起：先藏 CPU／記憶體文字，再把最少用的按鈕依序收進「⋯」。
+        _window, bar = self._bar(1600)
+        bar.resize(bar._required_width() - 120, 56)   # 120 px short of showing everything
+        assert bar._required_width() <= bar.width()
+        assert bar._resource_status.isHidden() and not bar._overflow_button.isHidden()
+        folded = [widget for widget in bar._foldable if widget.isHidden()]
+        assert folded == list(bar._foldable[:len(folded)]) and folded   # least needed go first
+        bar._fill_overflow_menu()
+        assert len(bar._overflow_menu.actions()) == len(folded)
+        assert bar._site_title.overflows                                 # the name scrolls instead

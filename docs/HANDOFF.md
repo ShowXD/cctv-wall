@@ -4,7 +4,7 @@
 > 功能說明、操作方式、打包指令請看 [`../README.md`](../README.md) 與 `docs/` 底下的
 > [USAGE](USAGE.md) / [BUILD](BUILD.md) / [ARCHITECTURE](ARCHITECTURE.md) /
 > [TROUBLESHOOTING](TROUBLESHOOTING.md)。
-> 最後更新：2026-12-22（#24～#27 已合併 main；#28、#29 在各自分支）
+> 最後更新：2026-12-22（#24～#27、#29 已合併 main；#28 在分支 feature/app-icon）
 
 ---
 
@@ -36,6 +36,20 @@ uv run build cctv-wall         # 打包（一律 onefile）
 | `--check` | 開發環境回報 `strict sync : available` |
 
 **exe 比先前記錄的 186 MB 大了約 36 MB，這是刻意的**——見陷阱 3。
+
+---
+
+## 2026-12-22：#29 窄視窗頂部列（分支 `fix/narrow-toolbar`，PR 合併 main）
+
+- 原因：`QLabel` 的 minimumSizeHint 是整段文字，加上所有按鈕的寬度超過視窗時，版面只能把元件疊在一起。
+- `_MarqueeLabel`（地點名稱）：minimumSizeHint 固定 `TITLE_MIN_WIDTH`（120），放不下時以 30 ms／1 px 捲動、
+  每輪開頭停 1.8 秒；放得下時用 QLabel 原本的繪製。移除原本 220 px 截斷。
+- `ControlBar._fit()`（resizeEvent 與文字變動時）：全部顯示 → 不夠寬就先藏 CPU／記憶體 → 再依 `_foldable`
+  順序（紀錄、回復版面、外觀、語言、攝影機狀態、同步、填滿）一個個藏，`⋯` 選單開啟時才依隱藏的
+  按鈕建立項目（語言用子選單、外觀直接掛原本的選單、其餘按下原按鈕；攝影機狀態的角落選擇只在按鈕上）。
+  `_required_width` 以 sizeHint 加總，地點名稱以最小寬度計。
+- 實機（套正式樣式、側欄預設寬）：1400 寬收起 2 個，1100 收起 6 個，960 只剩換頁與格數。
+- 檢查：pytest 285 passed（新增 `TestControlBar` 2 項）。
 
 ---
 
