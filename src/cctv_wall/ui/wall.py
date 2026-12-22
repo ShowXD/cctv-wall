@@ -43,10 +43,12 @@ MAX_RECONNECT_BACKOFF_TICKS = 6
 # Audits a quiet reconnect may take to bring the picture back before the outage shows (15 s);
 # periodic sources were seen to need about 5 s, right on the first audit's edge.
 QUIET_GRACE_TICKS = 3
-# Seamless handover for sources that end every session after the same time (an HTTP MJPEG
-# server closing each request at 30 s): once two sessions in a row lasted about as long, the
-# next connection opens under the picture ahead of time and takes over at its first frame.
-LIFETIME_TOLERANCE_SECONDS = 6.0
+# Seamless handover for sources that end every session after a while (an HTTP MJPEG server
+# closing each request at 30 s, seen to vary 30-50 s on some cameras): after a session ends,
+# the next connection opens under the picture ahead of the shortest lifetime seen so far and
+# takes over at its first frame. A one-off outage is learned too; it only costs an early,
+# invisible handover each period. Too short a lifetime leaves no time for the handover.
+MIN_LEARNED_LIFETIME_SECONDS = 15.0
 MAX_LEARNED_LIFETIME_SECONDS = 600.0
 # A lifetime runs to the last audit that still saw the picture, so it errs short (by up to 5 s)
 # and the handover comes early rather than late. The lead covers the new connection's first frame
@@ -284,7 +286,6 @@ class _Tile:
     quiet_ticks_left: int = 0
     started_at: float = 0.0                 # monotonic time of this connection's play()
     last_playing_at: float = 0.0            # when this connection was last seen playing
-    previous_lifetime: float | None = None  # how long the last session lasted
     lifetime: float | None = None           # learned: every session ends after about this long
     standby: Player | None = None
     standby_surface: QWidget | None = None
@@ -317,14 +318,9 @@ class _Tile:
         return quiet
 
     def learn_lifetime(self, lived: float) -> None:
-        """Two sessions in a row ending after about the same time make it the source's lifetime."""
-        if lived > MAX_LEARNED_LIFETIME_SECONDS:
-            self.previous_lifetime = None
-            return
-        previous = self.previous_lifetime
-        if previous is not None and abs(lived - previous) <= LIFETIME_TOLERANCE_SECONDS:
-            self.lifetime = min(lived, previous)
-        self.previous_lifetime = lived
+        """A session that ended after playing bounds the source's lifetime; the shortest wins."""
+        if MIN_LEARNED_LIFETIME_SECONDS <= lived <= MAX_LEARNED_LIFETIME_SECONDS:
+            self.lifetime = lived if self.lifetime is None else min(self.lifetime, lived)
 
     def handoff_due(self, now: float) -> bool:
         return (self.lifetime is not None and self.standby is None
@@ -745,7 +741,7 @@ class WallView(QWidget):
             return False
         tile.view.set_camera(new)
         tile.log_label = new.label
-        tile.lifetime = tile.previous_lifetime = None   # another source, another lifetime
+        tile.lifetime = None   # another source, another lifetime
         if tile in self._pending_starts:
             return True   # not connected yet; it will start with the new settings
         tile.reset_backoff()
@@ -845,7 +841,7 @@ class WallView(QWidget):
             elif now - tile.standby_started_at > STANDBY_TIMEOUT_SECONDS:
                 logger().info("camera=%s next connection showed nothing; back to reconnecting", tile.log_label)
                 self._drop_standby(tile)
-                tile.lifetime = tile.previous_lifetime = None
+                tile.lifetime = None
         if not learned:
             self._handoff_timer.stop()
 
@@ -867,7 +863,7 @@ class WallView(QWidget):
             if player is not None:
                 _release_quietly(player, tile.log_label)
             surface.deleteLater()
-            tile.lifetime = tile.previous_lifetime = None
+            tile.lifetime = None
             return
         tile.standby, tile.standby_surface, tile.standby_started_at = player, surface, now
         logger().info("camera=%s opening the next connection ahead of its %.0f s limit",

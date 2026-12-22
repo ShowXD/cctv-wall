@@ -175,15 +175,18 @@ class TestQuietReconnect:
         assert tile.view._notice.isHidden() and len(factory.players) == 3
         wall.stop()
 
-    def test_two_sessions_of_about_the_same_length_teach_the_lifetime(self):
+    def test_the_shortest_session_that_ended_is_the_lifetime(self):
+        # 台中市 MJPEG 有些台每次撐 30～50 秒不等：一次就學，取最短，第二輪起就換手。
         tile = _tile()
         tile.learn_lifetime(33.0)
-        assert tile.lifetime is None                  # one session proves nothing
+        assert tile.lifetime == 33.0
+        tile.learn_lifetime(50.0)
+        assert tile.lifetime == 33.0
         tile.learn_lifetime(31.0)
         assert tile.lifetime == 31.0
         other = _tile()
-        other.learn_lifetime(30.0)
-        other.learn_lifetime(90.0)                    # an outage at a random time
+        other.learn_lifetime(5.0)                     # too short to hand over in time
+        other.learn_lifetime(900.0)                   # long-lived: reconnecting is rare enough
         assert other.lifetime is None
 
     def test_the_next_connection_opens_under_the_picture_and_takes_over_at_its_first_frame(self):
