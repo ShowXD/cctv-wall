@@ -8,7 +8,7 @@ from typing import Callable, Sequence
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QAction, QContextMenuEvent, QMouseEvent
-from PySide6.QtWidgets import (QFrame, QGridLayout, QInputDialog, QLabel, QMenu, QSizePolicy, QSplitter,
+from PySide6.QtWidgets import (QFrame, QInputDialog, QLabel, QMenu, QSizePolicy, QSplitter,
                                QVBoxLayout, QWidget)
 
 from cctv_wall import layout
@@ -43,19 +43,6 @@ MAX_RECONNECT_BACKOFF_TICKS = 6
 # Audits a quiet reconnect may take to bring the picture back before the outage shows (15 s);
 # periodic sources were seen to need about 5 s, right on the first audit's edge.
 QUIET_GRACE_TICKS = 3
-# Seamless handover for sources that end every session after a while (an HTTP MJPEG server
-# closing each request at 30 s, seen to vary 30-50 s on some cameras): after a session ends,
-# the next connection opens under the picture ahead of the shortest lifetime seen so far and
-# takes over at its first frame. A one-off outage is learned too; it only costs an early,
-# invisible handover each period. Too short a lifetime leaves no time for the handover.
-MIN_LEARNED_LIFETIME_SECONDS = 15.0
-MAX_LEARNED_LIFETIME_SECONDS = 600.0
-# A lifetime runs to the last audit that still saw the picture, so it errs short (by up to 5 s)
-# and the handover comes early rather than late. The lead covers the new connection's first frame
-# (about 3 s for the 30 s HTTP MJPEG sources).
-HANDOFF_LEAD_SECONDS = 8.0
-STANDBY_TIMEOUT_SECONDS = 15.0
-HANDOFF_INTERVAL_MS = 500
 
 
 def stats_text(translator: Translator, now: PlaybackStats, before: PlaybackStats | None,
@@ -153,13 +140,11 @@ class VideoTile(QFrame):
         self._on_focus_saving_menu = on_focus_saving_menu
         self.setObjectName("videoTile")
         self.setMinimumSize(180, 120)
+        self.surface = VideoSurface(lambda: self._on_focus(self.camera), self._show_stream_menu)
+        self.surface.setObjectName("videoSurface")
         card = QVBoxLayout(self)
         card.setContentsMargins(1, 1, 1, 1)
-        # One cell, so a standby surface can wait under the picture during a handover.
-        self._video = QGridLayout()
-        self._video.setContentsMargins(0, 0, 0, 0)
-        card.addLayout(self._video, 1)
-        self.surface = self._new_surface()
+        card.addWidget(self.surface, 1)
         # A native video surface paints over Qt siblings, so text lives in its own strip.
         # One line per kind of result the connection keeps (or a single line), in its order.
         self._ai_box = QVBoxLayout()
@@ -193,26 +178,6 @@ class VideoTile(QFrame):
 
     def set_playing(self) -> None:
         self._notice.hide()
-
-    def _new_surface(self) -> VideoSurface:
-        surface = VideoSurface(lambda: self._on_focus(self.camera), self._show_stream_menu)
-        surface.setObjectName("videoSurface")
-        self._video.addWidget(surface, 0, 0)
-        return surface
-
-    def add_standby_surface(self) -> VideoSurface:
-        """A second native window under the current picture, for the next connection."""
-        standby = self._new_surface()
-        standby.winId()
-        self.surface.raise_()
-        return standby
-
-    def promote(self, standby: VideoSurface) -> VideoSurface:
-        """Put the standby surface on top; returns the old one, still to be deleted."""
-        standby.raise_()
-        old, self.surface = self.surface, standby
-        old.hide()
-        return old
 
     def set_camera(self, camera: Camera) -> None:
         """Show an edited camera in this card; a renamed camera's old AI result no longer applies."""
@@ -284,12 +249,6 @@ class _Tile:
     had_picture: bool = False
     quiet_reconnect: bool = False
     quiet_ticks_left: int = 0
-    started_at: float = 0.0                 # monotonic time of this connection's play()
-    last_playing_at: float = 0.0            # when this connection was last seen playing
-    lifetime: float | None = None           # learned: every session ends after about this long
-    standby: Player | None = None
-    standby_surface: QWidget | None = None
-    standby_started_at: float = 0.0
     # The status overlay's previous sample, and the player it came from: a reconnect starts
     # the counters over, so a sample from the old player must not be compared with the new.
     last_stats: PlaybackStats | None = None
@@ -303,7 +262,6 @@ class _Tile:
         self.quiet_reconnect = False
 
     def mark_playing(self) -> None:
-        self.last_playing_at = time.monotonic()
         self.had_picture = True
         self.quiet_reconnect = False
 
@@ -316,15 +274,6 @@ class _Tile:
         self.quiet_reconnect = quiet
         self.quiet_ticks_left = QUIET_GRACE_TICKS
         return quiet
-
-    def learn_lifetime(self, lived: float) -> None:
-        """A session that ended after playing bounds the source's lifetime; the shortest wins."""
-        if MIN_LEARNED_LIFETIME_SECONDS <= lived <= MAX_LEARNED_LIFETIME_SECONDS:
-            self.lifetime = lived if self.lifetime is None else min(self.lifetime, lived)
-
-    def handoff_due(self, now: float) -> bool:
-        return (self.lifetime is not None and self.standby is None
-                and now - self.started_at >= self.lifetime - HANDOFF_LEAD_SECONDS)
 
     def in_quiet_grace(self) -> bool:
         """Whether a quiet reconnect still has time to bring the picture back unannounced."""
@@ -340,9 +289,6 @@ class _Tile:
 def _release_detached(tiles: Sequence[_Tile]) -> None:
     """Release players off the Qt thread, then let their surfaces go."""
     for tile in tiles:
-        if tile.standby is not None:
-            _release_quietly(tile.standby, tile.log_label)
-            tile.standby = None
         try:
             tile.player.release()
         except Exception as error:
@@ -352,19 +298,6 @@ def _release_detached(tiles: Sequence[_Tile]) -> None:
             tile.view.deleteLater()
         except RuntimeError:
             pass   # the app quit first and Qt already destroyed the parentless surface
-
-
-def _release_quietly(player: Player, log_label: str, surface: QWidget | None = None) -> None:
-    """Release one player, then its surface; run off the Qt thread for a replaced connection."""
-    try:
-        player.release()
-    except Exception as error:
-        logger().warning("camera=%s release failed: %s", log_label, error)
-    if surface is not None:
-        try:
-            surface.deleteLater()
-        except RuntimeError:
-            pass   # its card was deleted first and took the surface with it
 
 
 def _due_for_retry(tile: _Tile) -> bool:
@@ -446,10 +379,6 @@ class WallView(QWidget):
         self._audit_timer.timeout.connect(self.audit_now)
         self._playback_timer = QTimer(self)
         self._playback_timer.timeout.connect(self._confirm_playback)
-        # Runs only while some tile has a learned session lifetime.
-        self._handoff_timer = QTimer(self)
-        self._handoff_timer.setInterval(HANDOFF_INTERVAL_MS)
-        self._handoff_timer.timeout.connect(self._advance_handoffs)
         self._playback_ticks_left = 0
         self._reported_playing = -1
         # Off unless asked for: it wakes every second and draws on every tile.
@@ -586,7 +515,6 @@ class WallView(QWidget):
         self._paused_tiles = [tile for tile in self._tiles
                               if tile is not self._focused_tile and tile.player is not None]
         for tile in self._paused_tiles:
-            self._drop_standby(tile)
             tile.player.set_paused(True)
         if self._paused_tiles:
             logger().info("pausing %d hidden camera(s) while one is enlarged", len(self._paused_tiles))
@@ -690,7 +618,6 @@ class WallView(QWidget):
         self._pending_starts.clear()
         self._audit_timer.stop()
         self._playback_timer.stop()
-        self._handoff_timer.stop()
         self._saving_timer.stop()
         self._paused_tiles = []   # their players are released below
         self._focused_tile = None
@@ -708,7 +635,6 @@ class WallView(QWidget):
 
     def _release(self, tile: _Tile) -> None:
         """Release one tile's player; a native teardown failure must not affect the other tiles."""
-        self._drop_standby(tile)
         if tile.player is None:
             return
         try:
@@ -741,7 +667,6 @@ class WallView(QWidget):
             return False
         tile.view.set_camera(new)
         tile.log_label = new.label
-        tile.lifetime = None   # another source, another lifetime
         if tile in self._pending_starts:
             return True   # not connected yet; it will start with the new settings
         tile.reset_backoff()
@@ -797,8 +722,6 @@ class WallView(QWidget):
                 tile.mark_playing()
                 tile.view.set_playing()
                 continue
-            if tile.standby is not None:
-                continue   # the next connection is already on its way; _advance_handoffs decides
             if tile.in_quiet_grace():
                 continue
             explanation = STATE_EXPLANATION_KEYS.get(state, "not_playing")
@@ -807,7 +730,6 @@ class WallView(QWidget):
                 continue
             if tile.take_quiet_reconnect():
                 logger().info("camera=%s stream ended after playing; reconnecting quietly", tile.log_label)
-                self._learn_lifetime(tile)
                 self._advance_reconnect(tile)
                 continue
             retried = self._advance_reconnect(tile)
@@ -815,79 +737,6 @@ class WallView(QWidget):
         self._on_health_change()
         if self._tiles:
             self._audit_timer.start(AUDIT_INTERVAL_MS)
-
-    def _learn_lifetime(self, tile: _Tile) -> None:
-        if self._factory.synchronized:
-            return   # one shared clock: a tile cannot be reconnected on its own
-        tile.learn_lifetime(tile.last_playing_at - tile.started_at)
-        if tile.lifetime is not None and not self._handoff_timer.isActive():
-            logger().info("camera=%s ends every %.0f s; handing over ahead of time from now on",
-                          tile.log_label, tile.lifetime)
-            self._handoff_timer.start()
-
-    def _advance_handoffs(self) -> None:
-        """Open the next connection before a learned lifetime runs out; switch at its first frame."""
-        now = time.monotonic()
-        learned = False
-        for tile in tuple(self._tiles):
-            if tile.lifetime is None or tile.player is None or tile in self._paused_tiles:
-                continue
-            learned = True
-            if tile.standby is None:
-                if tile.handoff_due(now):
-                    self._start_standby(tile, now)
-            elif self._has_picture(tile.standby):
-                self._hand_over(tile)
-            elif now - tile.standby_started_at > STANDBY_TIMEOUT_SECONDS:
-                logger().info("camera=%s next connection showed nothing; back to reconnecting", tile.log_label)
-                self._drop_standby(tile)
-                tile.lifetime = None
-        if not learned:
-            self._handoff_timer.stop()
-
-    @staticmethod
-    def _has_picture(player: Player) -> bool:
-        stats = player.stats()
-        if stats is None:
-            return player.state() == PlaybackState.PLAYING
-        return stats.displayed_frames > 0
-
-    def _start_standby(self, tile: _Tile, now: float) -> None:
-        surface = tile.view.add_standby_surface()
-        player: Player | None = None
-        try:
-            player = self._factory.create()
-            player.play(build_url(tile.view.camera), int(surface.winId()))
-        except (PlaybackError, ValueError, OSError) as error:
-            logger().warning("camera=%s next connection failed: %s", tile.log_label, redact(str(error)))
-            if player is not None:
-                _release_quietly(player, tile.log_label)
-            surface.deleteLater()
-            tile.lifetime = None
-            return
-        tile.standby, tile.standby_surface, tile.standby_started_at = player, surface, now
-        logger().info("camera=%s opening the next connection ahead of its %.0f s limit",
-                      tile.log_label, tile.lifetime)
-
-    def _hand_over(self, tile: _Tile) -> None:
-        old_player = tile.player
-        old_surface = tile.view.promote(tile.standby_surface)
-        tile.player, tile.started_at = tile.standby, tile.standby_started_at
-        tile.standby = tile.standby_surface = None
-        tile.last_logged_state = None
-        tile.reconnects += 1
-        tile.reset_backoff()
-        tile.mark_playing()
-        tile.view.set_playing()
-        logger().info("camera=%s handed over to the next connection", tile.log_label)
-        Thread(target=_release_quietly, args=(old_player, tile.log_label, old_surface), daemon=True).start()
-
-    def _drop_standby(self, tile: _Tile) -> None:
-        if tile.standby is None:
-            return
-        player, surface = tile.standby, tile.standby_surface
-        tile.standby = tile.standby_surface = None
-        Thread(target=_release_quietly, args=(player, tile.log_label, surface), daemon=True).start()
 
     def _confirm_playback(self) -> None:
         """Clear notices as soon as tiles play, without waiting for the first audit."""
@@ -925,7 +774,6 @@ class WallView(QWidget):
         try:
             camera = tile.view.camera
             logger().info("connecting camera=%s", tile.log_label)
-            tile.started_at = time.monotonic()
             url = build_url(camera)
             player = self._factory.create()
             player.play(url, int(tile.view.surface.winId()))

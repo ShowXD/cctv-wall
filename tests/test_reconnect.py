@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import os
-import time
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # 不需要螢幕也能建立 widget
@@ -16,7 +15,7 @@ from cctv_wall.i18n import Translator
 from cctv_wall.models import Camera
 from cctv_wall.player import NullPlayerFactory, PlaybackState, PlaybackStats
 from cctv_wall.ui.view_mode import ViewMode
-from cctv_wall.ui.wall import (DEAD_STATES, HANDOFF_LEAD_SECONDS, MAX_RECONNECT_BACKOFF_TICKS, QUIET_GRACE_TICKS, WallView, _AiLine, _Tile,
+from cctv_wall.ui.wall import (DEAD_STATES, MAX_RECONNECT_BACKOFF_TICKS, QUIET_GRACE_TICKS, WallView, _AiLine, _Tile,
                                _due_for_retry, _release_detached, stats_text)
 
 
@@ -173,40 +172,6 @@ class TestQuietReconnect:
         tile.player.reported_state = PlaybackState.ENDED   # the next period ends: quiet again
         wall.audit_now()
         assert tile.view._notice.isHidden() and len(factory.players) == 3
-        wall.stop()
-
-    def test_the_shortest_session_that_ended_is_the_lifetime(self):
-        # 台中市 MJPEG 有些台每次撐 30～50 秒不等：一次就學，取最短，第二輪起就換手。
-        tile = _tile()
-        tile.learn_lifetime(33.0)
-        assert tile.lifetime == 33.0
-        tile.learn_lifetime(50.0)
-        assert tile.lifetime == 33.0
-        tile.learn_lifetime(31.0)
-        assert tile.lifetime == 31.0
-        other = _tile()
-        other.learn_lifetime(5.0)                     # too short to hand over in time
-        other.learn_lifetime(900.0)                   # long-lived: reconnecting is rare enough
-        assert other.lifetime is None
-
-    def test_the_next_connection_opens_under_the_picture_and_takes_over_at_its_first_frame(self):
-        wall, factory = self._wall()
-        tile = wall._tiles[0]
-        first_player, first_surface = tile.player, tile.view.surface
-        tile.lifetime = 30.0
-        due_after = 30.0 - HANDOFF_LEAD_SECONDS
-        tile.started_at = time.monotonic() - due_after + 3.0
-        wall._advance_handoffs()
-        assert len(factory.players) == 1              # not due yet
-        tile.started_at = time.monotonic() - due_after - 1.0
-        wall._advance_handoffs()
-        assert tile.standby is factory.players[1] and tile.player is first_player
-        first_player.reported_state = PlaybackState.ENDED
-        wall.audit_now()                              # the handover is on its way: no notice
-        assert tile.view._notice.isHidden() and len(factory.players) == 2
-        wall._advance_handoffs()
-        assert tile.player is factory.players[1] and tile.standby is None
-        assert tile.view.surface is not first_surface and first_surface.isHidden()
         wall.stop()
 
     def test_a_tile_that_never_played_shows_the_notice_at_once(self):

@@ -46,18 +46,11 @@ uv run build cctv-wall         # 打包（一律 onefile）
   靜默重連後有 `QUIET_GRACE_TICKS`（3 次稽核＝15 秒）寬限，期間任何非播放狀態（含卡在 `OPENING`）都不提示、不重連，
   寬限用完仍沒畫面才回到原本的提示與退避。寬限的依據：現場 log 中 TC00008／TC00057 約每 35 秒 `ended`，重連後約 5 秒
   才 `playing`，正好落在下一次稽核邊緣；libvlc 在 `play()` 後先回報 `IDLE`（屬 DEAD_STATES）。
-  **先接後斷**：TC00008／TC00057 是 `https://tcnvr8.taichung.gov.tw/…` 的 `multipart/x-mixed-replace` MJPEG，
-  nginx 每個請求 30.0 秒關閉（curl 實測），無法以參數避免；靜默重連仍會黑一下（舊 player 釋放到新 vout 出畫面之間）。
-  做法：`_Tile.learn_lifetime()` 以「play() 到最後一次看到 PLAYING」量壽命（只會少估），中斷一次就記住、之後取最短
-  （15～600 秒才學）。原本要求連續兩次差 6 秒內，但 TC00403 實測每次 31／50／35 秒不等，永遠學不會而一直黑；
-  代價是偶發斷線的來源也會被學到，之後每個週期多一次看不見的換手；
-  `_handoff_timer`（500 ms，只在有學到壽命的格子時跑）於到期前 `HANDOFF_LEAD_SECONDS` 在 `VideoTile` 同一格
-  （`QGridLayout`）下層建 standby surface 開新 player，`displayed_frames > 0` 時 `promote()` 換到上層並在背景釋放舊的；
-  15 秒沒畫面就放棄並忘掉壽命。嚴格同步、被省電暫停的格子不做。改網址（replace_camera）會忘掉壽命。
-  實機驗證（開發機 VLC，使用者 16 台工作區，150 秒，同時以 PIL `ImageGrab` 每秒約 27 張截圖、128×72 灰階比對）：
-  靜默重連時整格亮度掉到約 0（黑）；學到壽命後 74 次換手前後格子都沒有變黑（變暗格數 ≤ 8，屬畫面雜訊），
-  16 台只在開啟後第 34～40 秒各黑一次。使用者回報的「約 30 秒凍結後黑一下」即學習期／學不會壽命時的靜默重連。
-  檢查：pytest 270 passed。換頁或切換地點時格子重建，學到的壽命會被丟掉（尚未處理）。
+  **斷線時凍結再黑一下：不修（#18 標 wontfix）**。TC00008 等是 `https://tcnvr8.taichung.gov.tw/…` 的
+  `multipart/x-mixed-replace` MJPEG，nginx 每個請求約 30 秒關閉（curl 實測 30.08 秒，部分攝影機 30～50 秒不等），
+  無法以參數避免。曾做過「學習連線壽命、到期前在同一格下層先開新連線、出畫面後換手」：截圖量測換手本身不黑，
+  但學習期與換頁後仍會黑，使用者實看仍覺得閃，且複雜度不成比例，已整段移除。不要再以同樣方式重做。
+  檢查：pytest 268 passed、`--dry-run` 0；實機 log（16 台）中斷後約 5 秒恢復 playing，未目測紅色提示。
 - #19 地點清單右鍵不切換（分支 `fix/nav-right-click`）：未開始。
 - #20 鍵盤瀏覽影像牆（分支 `feature/keyboard-navigation`）：未開始。
 
